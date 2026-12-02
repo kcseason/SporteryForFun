@@ -23,20 +23,25 @@ namespace SporteryForFun
         private Button btnPassType;
         private Label lblBadge;
         private Button btnMultiplier;
-
-        // 将单一 Label 替换为 Panel 和 标题/数值两个 Label
         private Panel pnlMaxBonus;
         private Label lblMaxBonusTitle;
         private Label lblMaxBonusValue;
         private Panel pnlAmount;
         private Label lblAmountTitle;
         private Label lblAmountValue;
-
         private CheckBox chkOnlySelected;
-        private Label lblHint; // 用于显示不可单关的提示
+        private Label lblHint;
 
+        // 右侧 AI 与 资讯 界面控件
         private ToolStrip aiTabStrip;
+        private Panel contentPanel; // 用于切换的容器
         private WebView2 webView;
+
+        // 资讯 Tab 控件
+        private Panel infoPanel;
+        private Label lblInfoMatchTitle;
+        private TabControl infoTabControl;
+
         private string _pendingPrompt = null;
 
         private enum AIPlatform { DeepSeek, Kimi, Doubao, Wenxin }
@@ -44,10 +49,9 @@ namespace SporteryForFun
 
         private Dictionary<AIPlatform, string> _platformLastUrls = new Dictionary<AIPlatform, string>();
 
-        // 核心数据
         private List<MatchCardControl> _allCards = new List<MatchCardControl>();
-        private string _currentPassType = ""; // 当前过关方式，如 "2串1", "单关"
-        private int _currentMultiplier = 1;   // 当前倍数
+        private string _currentPassType = "";
+        private int _currentMultiplier = 1;
 
         private const string BaseUrl = "https://webapi.sporttery.cn/gateway/uniform/football/getMatchCalculatorV1.qry";
         private const string PoolCodes = "had,hhad";
@@ -62,7 +66,7 @@ namespace SporteryForFun
         private void InitializeUI()
         {
             this.Text = "竞彩数据分析系统 (AI自动分析版)";
-            this.Size = new Size(1700, 1400);
+            this.Size = new Size(1700, 1350);
             this.StartPosition = FormStartPosition.CenterScreen;
 
             toolStrip = new ToolStrip { Dock = DockStyle.Top };
@@ -80,12 +84,12 @@ namespace SporteryForFun
                 Dock = DockStyle.Fill,
                 FixedPanel = FixedPanel.Panel1,
                 IsSplitterFixed = true,
-                Panel1MinSize = 720
+                Panel1MinSize = 680
             };
             this.Controls.Add(splitContainer);
             splitContainer.BringToFront();
 
-            // ================= 左侧布局 (加上底部模块) =================
+            // ================= 左侧布局 =================
             TableLayoutPanel leftLayout = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
@@ -95,7 +99,7 @@ namespace SporteryForFun
                 Padding = new Padding(0)
             };
             leftLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 65F)); // 底部悬浮栏高度
+            leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 65F));
 
             matchListPanel = new FlowLayoutPanel
             {
@@ -108,7 +112,7 @@ namespace SporteryForFun
             };
             leftLayout.Controls.Add(matchListPanel, 0, 0);
 
-            // 初始化底部模块
+            // 【修复点】完整初始化底部模块
             InitializeBottomPanel();
             leftLayout.Controls.Add(bottomPanel, 0, 1);
 
@@ -144,6 +148,9 @@ namespace SporteryForFun
             aiTabStrip.Items.AddRange(new ToolStripItem[] { btnDeepSeek, btnWenxin, btnDoubao, btnKimi });
             rightContainer.Controls.Add(aiTabStrip, 0, 0);
 
+            // 内容容器（用来切换 WebView 和 InfoPanel）
+            contentPanel = new Panel { Dock = DockStyle.Fill };
+
             webView = new WebView2 { Dock = DockStyle.Fill };
             webView.CoreWebView2InitializationCompleted += (s, e) =>
             {
@@ -161,30 +168,32 @@ namespace SporteryForFun
                 }
             };
             webView.EnsureCoreWebView2Async(null);
-            rightContainer.Controls.Add(webView, 0, 1);
+            contentPanel.Controls.Add(webView);
 
+            // 资讯面板
+            InitializeInfoPanel();
+            contentPanel.Controls.Add(infoPanel);
+
+            rightContainer.Controls.Add(contentPanel, 0, 1);
             splitContainer.Panel2.Controls.Add(rightContainer);
         }
 
-        // 构建底部的统计模块
+        // ================= 完整初始化底部模块 =================
         private void InitializeBottomPanel()
         {
             bottomPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Visible = false };
-            // 顶部画一条灰线
             bottomPanel.Paint += (s, e) => e.Graphics.DrawLine(new Pen(Color.LightGray, 1), 0, 0, bottomPanel.Width, 0);
 
-            // 1. 过关方式按钮
             btnPassType = new Button { Text = "单关", Location = new Point(10, 12), Size = new Size(80, 40), FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 11F, FontStyle.Bold) };
             btnPassType.FlatAppearance.BorderColor = Color.LightGray;
             btnPassType.Click += BtnPassType_Click;
 
-            // 【核心修复】红色角标
             lblBadge = new Label
             {
                 Text = "0",
                 Location = new Point(72, 3),
                 Size = new Size(27, 27),
-                BackColor = Color.Transparent, // 背景透明，通过绘制填充
+                BackColor = Color.Transparent,
                 ForeColor = Color.White,
                 TextAlign = ContentAlignment.MiddleCenter,
                 Font = new Font("微软雅黑", 12F, FontStyle.Bold)
@@ -192,12 +201,8 @@ namespace SporteryForFun
             lblBadge.Paint += (s, e) =>
             {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                // 画红色的圆
                 using (Brush b = new SolidBrush(Color.Firebrick))
-                {
                     e.Graphics.FillEllipse(b, 0, 0, lblBadge.Width - 1, lblBadge.Height - 1);
-                }
-                // 画白色文字
                 using (Brush textBrush = new SolidBrush(Color.White))
                 {
                     StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
@@ -205,12 +210,10 @@ namespace SporteryForFun
                 }
             };
 
-            // 2. 倍数按钮 (向后移，留出角标空间)
             btnMultiplier = new Button { Text = "1 倍", Location = new Point(115, 12), Size = new Size(80, 40), FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 11F, FontStyle.Bold) };
             btnMultiplier.FlatAppearance.BorderColor = Color.LightGray;
             btnMultiplier.Click += BtnMultiplier_Click;
 
-            // 3. 最高奖和金额显示
             pnlMaxBonus = new Panel { Location = new Point(210, 2), Size = new Size(100, 60) };
             lblMaxBonusTitle = new Label { Text = "最高奖", Dock = DockStyle.Top, Height = 22, Font = new Font("微软雅黑", 10F), ForeColor = Color.DimGray, TextAlign = ContentAlignment.BottomCenter };
             lblMaxBonusValue = new Label { Text = "0.00 元", Dock = DockStyle.Fill, Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Red, TextAlign = ContentAlignment.TopCenter };
@@ -223,11 +226,9 @@ namespace SporteryForFun
             pnlAmount.Controls.Add(lblAmountValue);
             pnlAmount.Controls.Add(lblAmountTitle);
 
-            // 4. 只看已选复选框
             chkOnlySelected = new CheckBox { Text = "只看已选", Location = new Point(445, 22), AutoSize = true, Font = new Font("微软雅黑", 11F) };
             chkOnlySelected.CheckedChanged += ChkOnlySelected_CheckedChanged;
 
-            // 5. 提示文字（默认隐藏）
             lblHint = new Label
             {
                 Name = "lblHint",
@@ -240,9 +241,63 @@ namespace SporteryForFun
                 Visible = false
             };
 
-            // 【修改点】注意添加顺序：把 lblBadge 放在最后添加，确保它不会被按钮遮挡（浮在最上层）
             bottomPanel.Controls.AddRange(new Control[] { btnPassType, btnMultiplier, pnlMaxBonus, pnlAmount, chkOnlySelected, lblHint, lblBadge });
             lblBadge.BringToFront();
+        }
+
+        // ================= 初始化资讯面板 =================
+        private void InitializeInfoPanel()
+        {
+            infoPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Visible = false };
+
+            Panel topBar = new Panel { Dock = DockStyle.Top, Height = 45, BackColor = Color.FromArgb(245, 245, 245) };
+            Button btnBack = new Button { Text = "← 返回 AI 分析", Dock = DockStyle.Left, Width = 120, FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 10F), Cursor = Cursors.Hand };
+            btnBack.FlatAppearance.BorderSize = 0;
+            btnBack.Click += (s, e) => {
+                infoPanel.Visible = false;
+                webView.Visible = true;
+                aiTabStrip.Visible = true;
+            };
+
+            lblInfoMatchTitle = new Label { Text = "比赛数据", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("微软雅黑", 12F, FontStyle.Bold) };
+
+            topBar.Controls.Add(lblInfoMatchTitle);
+            topBar.Controls.Add(btnBack);
+
+            infoTabControl = new TabControl { Dock = DockStyle.Fill, Font = new Font("微软雅黑", 11F) };
+
+            TabPage tabLineup = new TabPage("阵容") { BackColor = Color.White };
+            TabPage tabStats = new TabPage("战绩") { BackColor = Color.White };
+            TabPage tabRanking = new TabPage("排名") { BackColor = Color.White };
+
+            tabLineup.Controls.Add(new Label { Text = "这里显示阵容数据...", AutoSize = true, Location = new Point(20, 20), ForeColor = Color.Gray });
+            tabStats.Controls.Add(new Label { Text = "这里显示历史战绩数据...", AutoSize = true, Location = new Point(20, 20), ForeColor = Color.Gray });
+            tabRanking.Controls.Add(new Label { Text = "这里显示联赛排名数据...", AutoSize = true, Location = new Point(20, 20), ForeColor = Color.Gray });
+
+            infoTabControl.TabPages.Add(tabLineup);
+            infoTabControl.TabPages.Add(tabStats);
+            infoTabControl.TabPages.Add(tabRanking);
+
+            infoPanel.Controls.Add(infoTabControl);
+            infoPanel.Controls.Add(topBar);
+        }
+
+        // 接收资讯点击事件
+        private void Card_OnInfoClicked(object sender, MatchModel match)
+        {
+            webView.Visible = false;
+            aiTabStrip.Visible = false;
+            infoPanel.Visible = true;
+            infoPanel.BringToFront();
+
+            lblInfoMatchTitle.Text = $"{match.HomeTeamName} VS {match.AwayTeamName}";
+            infoTabControl.SelectedIndex = 0;
+        }
+
+        private async void MainForm_Load(object sender, EventArgs e)
+        {
+            splitContainer.SplitterDistance = 730;
+            await FetchMatchesAsync();
         }
 
         private void BtnPassType_Click(object sender, EventArgs e)
@@ -297,7 +352,6 @@ namespace SporteryForFun
             }
         }
 
-        // 核心：更新底部模块状态和计算
         public void UpdateBottomPanel(bool forceResetPassType = false)
         {
             var selectedMatches = _allCards.Where(c => c.MatchData.SelectedHad.Count > 0 || c.MatchData.SelectedHhad.Count > 0).ToList();
@@ -311,10 +365,8 @@ namespace SporteryForFun
             }
 
             bottomPanel.Visible = true;
-
             bool hasSingle = CheckHasSingle();
 
-            // 如果只选 1 场且不支持单关，显示提示文字并隐藏相关操作控件
             if (matchCount == 1 && !hasSingle)
             {
                 lblHint.Visible = true;
@@ -323,25 +375,20 @@ namespace SporteryForFun
                 btnPassType.Visible = false;
                 lblBadge.Visible = false;
                 btnMultiplier.Visible = false;
-
                 pnlMaxBonus.Visible = false;
                 pnlAmount.Visible = false;
-
                 chkOnlySelected.Visible = false;
 
                 if (chkOnlySelected.Checked) ChkOnlySelected_CheckedChanged(null, null);
                 return;
             }
 
-            // 其他合法情况，显示操作控件，隐藏提示
             lblHint.Visible = false;
             btnPassType.Visible = true;
             lblBadge.Visible = true;
             btnMultiplier.Visible = true;
-
             pnlMaxBonus.Visible = true;
             pnlAmount.Visible = true;
-
             chkOnlySelected.Visible = true;
 
             lblBadge.Text = matchCount.ToString();
@@ -374,14 +421,12 @@ namespace SporteryForFun
             return _allCards.Count(c => c.MatchData.SelectedHad.Count > 0 || c.MatchData.SelectedHhad.Count > 0);
         }
 
-        // 判断当前选中的玩法是否支持单关
         private bool CheckHasSingle()
         {
             var selectedMatches = _allCards.Where(c => c.MatchData.SelectedHad.Count > 0 || c.MatchData.SelectedHhad.Count > 0).ToList();
             if (selectedMatches.Count == 1)
             {
                 var match = selectedMatches[0].MatchData;
-                // 根据用户实际选择的玩法来检查对应的单关标志
                 if (match.SelectedHad.Count > 0 && match.HadIsSingle) return true;
                 if (match.SelectedHhad.Count > 0 && match.HhadIsSingle) return true;
             }
@@ -444,7 +489,6 @@ namespace SporteryForFun
             double finalAmount = betCount * 2 * _currentMultiplier;
             double finalMaxBonus = maxBonus * _currentMultiplier;
 
-            // 赋值给拆分后的 Value 标签
             lblMaxBonusValue.Text = $"{finalMaxBonus:F2} 元";
             lblAmountValue.Text = $"{finalAmount:F2} 元";
         }
@@ -542,6 +586,10 @@ namespace SporteryForFun
                 }
             }
 
+            // 切回网页时，确保浏览器显示
+            webView.Visible = true;
+            infoPanel.Visible = false;
+
             string currentHost = webView.Source?.Host ?? "";
 
             bool isOnSameHost = platform switch
@@ -567,12 +615,6 @@ namespace SporteryForFun
                 };
 
             webView.CoreWebView2.Navigate(targetUrl);
-        }
-
-        private async void MainForm_Load(object sender, EventArgs e)
-        {
-            splitContainer.SplitterDistance = 730;
-            await FetchMatchesAsync();
         }
 
         private async Task FetchMatchesAsync()
@@ -646,7 +688,7 @@ namespace SporteryForFun
 
                         if (!isFirstGroup)
                         {
-                            Panel divider = new Panel { Width = 680, Height = 1, BackColor = Color.FromArgb(200, 200, 200), Margin = new Padding(0, 10, 0, 10) };
+                            Panel divider = new Panel { Width = 680, Height = 1, BackColor = Color.FromArgb(200, 200, 200), Margin = new Padding(0) };
                             matchListPanel.Controls.Add(divider);
                         }
 
@@ -680,6 +722,7 @@ namespace SporteryForFun
                             var card = new MatchCardControl(match);
                             card.OnMatchClicked += Card_OnMatchClicked;
                             card.OnSelectionChanged += Card_OnSelectionChanged;
+                            card.OnInfoClicked += Card_OnInfoClicked; // 绑定资讯事件
                             cardsPanel.Controls.Add(card);
                             _allCards.Add(card);
                         }
@@ -811,6 +854,10 @@ namespace SporteryForFun
         private async void Card_OnMatchClicked(object sender, MatchModel match)
         {
             if (webView.CoreWebView2 == null) return;
+
+            infoPanel.Visible = false;
+            webView.Visible = true;
+            aiTabStrip.Visible = true;
 
             string dateStr = GetChineseDate(match.MatchDate);
             string prompt = $"请根据最新的数据分析一下北京时间{dateStr}的{match.LeagueAllName}比赛，{match.HomeTeamName}对战{match.AwayTeamName}。请分析一下双方球队球员总价、球队战力、可能的比赛走势，以及各个平台预测的可能比分。";
