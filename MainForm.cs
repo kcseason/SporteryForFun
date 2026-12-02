@@ -16,11 +16,24 @@ namespace SporteryForFun
     {
         private ToolStrip toolStrip;
         private SplitContainer splitContainer;
-
-        private Label lblHeaderInfo;
-        private Button btnCollapse;
         private FlowLayoutPanel matchListPanel;
-        private bool isListCollapsed = false;
+
+        // 底部统计模块控件
+        private Panel bottomPanel;
+        private Button btnPassType;
+        private Label lblBadge;
+        private Button btnMultiplier;
+
+        // 将单一 Label 替换为 Panel 和 标题/数值两个 Label
+        private Panel pnlMaxBonus;
+        private Label lblMaxBonusTitle;
+        private Label lblMaxBonusValue;
+        private Panel pnlAmount;
+        private Label lblAmountTitle;
+        private Label lblAmountValue;
+
+        private CheckBox chkOnlySelected;
+        private Label lblHint; // 用于显示不可单关的提示
 
         private ToolStrip aiTabStrip;
         private WebView2 webView;
@@ -30,6 +43,11 @@ namespace SporteryForFun
         private AIPlatform _currentPlatform = AIPlatform.DeepSeek;
 
         private Dictionary<AIPlatform, string> _platformLastUrls = new Dictionary<AIPlatform, string>();
+
+        // 核心数据
+        private List<MatchCardControl> _allCards = new List<MatchCardControl>();
+        private string _currentPassType = ""; // 当前过关方式，如 "2串1", "单关"
+        private int _currentMultiplier = 1;   // 当前倍数
 
         private const string BaseUrl = "https://webapi.sporttery.cn/gateway/uniform/football/getMatchCalculatorV1.qry";
         private const string PoolCodes = "had,hhad";
@@ -62,13 +80,13 @@ namespace SporteryForFun
                 Dock = DockStyle.Fill,
                 FixedPanel = FixedPanel.Panel1,
                 IsSplitterFixed = true,
-                Panel1MinSize = 620
+                Panel1MinSize = 720
             };
             this.Controls.Add(splitContainer);
             splitContainer.BringToFront();
 
-            // ================= 左侧布局 =================
-            TableLayoutPanel leftContainer = new TableLayoutPanel
+            // ================= 左侧布局 (加上底部模块) =================
+            TableLayoutPanel leftLayout = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 RowCount = 2,
@@ -76,8 +94,8 @@ namespace SporteryForFun
                 Margin = new Padding(0),
                 Padding = new Padding(0)
             };
-            leftContainer.RowStyles.Add(new RowStyle(SizeType.Absolute, 45F));
-            leftContainer.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            leftLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 65F)); // 底部悬浮栏高度
 
             matchListPanel = new FlowLayoutPanel
             {
@@ -88,27 +106,13 @@ namespace SporteryForFun
                 BackColor = Color.FromArgb(245, 245, 245),
                 Padding = new Padding(10)
             };
-            leftContainer.Controls.Add(matchListPanel, 0, 1);
+            leftLayout.Controls.Add(matchListPanel, 0, 0);
 
-            Panel leftHeaderPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(235, 235, 235), Margin = new Padding(0) };
-            btnCollapse = new Button { Text = "▲", Dock = DockStyle.Right, Width = 45, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand };
-            btnCollapse.FlatAppearance.BorderSize = 0;
-            btnCollapse.Click += BtnCollapse_Click;
+            // 初始化底部模块
+            InitializeBottomPanel();
+            leftLayout.Controls.Add(bottomPanel, 0, 1);
 
-            lblHeaderInfo = new Label
-            {
-                Text = "加载中...",
-                Font = new Font("微软雅黑", 12F),
-                Dock = DockStyle.Fill,
-                TextAlign = ContentAlignment.MiddleLeft,
-                Padding = new Padding(15, 0, 0, 0),
-                AutoSize = false
-            };
-
-            leftHeaderPanel.Controls.Add(lblHeaderInfo);
-            leftHeaderPanel.Controls.Add(btnCollapse);
-            leftContainer.Controls.Add(leftHeaderPanel, 0, 0);
-            splitContainer.Panel1.Controls.Add(leftContainer);
+            splitContainer.Panel1.Controls.Add(leftLayout);
 
             // ================= 右侧布局 =================
             TableLayoutPanel rightContainer = new TableLayoutPanel
@@ -119,7 +123,6 @@ namespace SporteryForFun
                 Margin = new Padding(0),
                 Padding = new Padding(0)
             };
-            // 稍微增加一点高度，让带有图标的按钮显示更美观
             rightContainer.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
             rightContainer.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
@@ -129,11 +132,10 @@ namespace SporteryForFun
                 GripStyle = ToolStripGripStyle.Hidden,
                 RenderMode = ToolStripRenderMode.System,
                 BackColor = Color.FromArgb(240, 240, 240),
-                ImageScalingSize = new Size(20, 20), // 设置图标大小
+                ImageScalingSize = new Size(20, 20),
                 Padding = new Padding(5, 5, 5, 5)
             };
 
-            // 【修改】按照要求调整顺序：DeepSeek -> 文心一言 -> 豆包 -> Kimi
             ToolStripButton btnDeepSeek = CreateAITabButton("DeepSeek", AIPlatform.DeepSeek);
             ToolStripButton btnWenxin = CreateAITabButton("文心一言", AIPlatform.Wenxin);
             ToolStripButton btnDoubao = CreateAITabButton("豆包", AIPlatform.Doubao);
@@ -148,7 +150,6 @@ namespace SporteryForFun
                 if (e.IsSuccess)
                 {
                     webView.CoreWebView2.NavigationCompleted += CoreWebView2_NavigationCompleted;
-
                     webView.CoreWebView2.SourceChanged += (s2, e2) =>
                     {
                         if (webView.CoreWebView2 != null && webView.Source != null)
@@ -156,7 +157,6 @@ namespace SporteryForFun
                             _platformLastUrls[_currentPlatform] = webView.Source.ToString();
                         }
                     };
-
                     SwitchAIPlatform(AIPlatform.DeepSeek);
                 }
             };
@@ -166,26 +166,324 @@ namespace SporteryForFun
             splitContainer.Panel2.Controls.Add(rightContainer);
         }
 
-        // 动态创建 AI 切换按钮并加载图标
+        // 构建底部的统计模块
+        private void InitializeBottomPanel()
+        {
+            bottomPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Visible = false };
+            // 顶部画一条灰线
+            bottomPanel.Paint += (s, e) => e.Graphics.DrawLine(new Pen(Color.LightGray, 1), 0, 0, bottomPanel.Width, 0);
+
+            // 1. 过关方式按钮
+            btnPassType = new Button { Text = "单关", Location = new Point(10, 12), Size = new Size(80, 40), FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 11F, FontStyle.Bold) };
+            btnPassType.FlatAppearance.BorderColor = Color.LightGray;
+            btnPassType.Click += BtnPassType_Click;
+
+            // 【核心修复】红色角标
+            lblBadge = new Label
+            {
+                Text = "0",
+                Location = new Point(72, 3),
+                Size = new Size(27, 27),
+                BackColor = Color.Transparent, // 背景透明，通过绘制填充
+                ForeColor = Color.White,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Font = new Font("微软雅黑", 12F, FontStyle.Bold)
+            };
+            lblBadge.Paint += (s, e) =>
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                // 画红色的圆
+                using (Brush b = new SolidBrush(Color.Firebrick))
+                {
+                    e.Graphics.FillEllipse(b, 0, 0, lblBadge.Width - 1, lblBadge.Height - 1);
+                }
+                // 画白色文字
+                using (Brush textBrush = new SolidBrush(Color.White))
+                {
+                    StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                    e.Graphics.DrawString(lblBadge.Text, lblBadge.Font, textBrush, new Rectangle(0, 0, lblBadge.Width, lblBadge.Height), sf);
+                }
+            };
+
+            // 2. 倍数按钮 (向后移，留出角标空间)
+            btnMultiplier = new Button { Text = "1 倍", Location = new Point(115, 12), Size = new Size(80, 40), FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 11F, FontStyle.Bold) };
+            btnMultiplier.FlatAppearance.BorderColor = Color.LightGray;
+            btnMultiplier.Click += BtnMultiplier_Click;
+
+            // 3. 最高奖和金额显示
+            pnlMaxBonus = new Panel { Location = new Point(210, 2), Size = new Size(100, 60) };
+            lblMaxBonusTitle = new Label { Text = "最高奖", Dock = DockStyle.Top, Height = 22, Font = new Font("微软雅黑", 10F), ForeColor = Color.DimGray, TextAlign = ContentAlignment.BottomCenter };
+            lblMaxBonusValue = new Label { Text = "0.00 元", Dock = DockStyle.Fill, Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Red, TextAlign = ContentAlignment.TopCenter };
+            pnlMaxBonus.Controls.Add(lblMaxBonusValue);
+            pnlMaxBonus.Controls.Add(lblMaxBonusTitle);
+
+            pnlAmount = new Panel { Location = new Point(325, 2), Size = new Size(100, 60) };
+            lblAmountTitle = new Label { Text = "金额", Dock = DockStyle.Top, Height = 22, Font = new Font("微软雅黑", 10F), ForeColor = Color.DimGray, TextAlign = ContentAlignment.BottomCenter };
+            lblAmountValue = new Label { Text = "0 元", Dock = DockStyle.Fill, Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Red, TextAlign = ContentAlignment.TopCenter };
+            pnlAmount.Controls.Add(lblAmountValue);
+            pnlAmount.Controls.Add(lblAmountTitle);
+
+            // 4. 只看已选复选框
+            chkOnlySelected = new CheckBox { Text = "只看已选", Location = new Point(445, 22), AutoSize = true, Font = new Font("微软雅黑", 11F) };
+            chkOnlySelected.CheckedChanged += ChkOnlySelected_CheckedChanged;
+
+            // 5. 提示文字（默认隐藏）
+            lblHint = new Label
+            {
+                Name = "lblHint",
+                Text = "红色框选可投单关，至少选择二场比赛",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(20, 0, 0, 0),
+                Font = new Font("微软雅黑", 11F, FontStyle.Bold),
+                ForeColor = Color.Firebrick,
+                Visible = false
+            };
+
+            // 【修改点】注意添加顺序：把 lblBadge 放在最后添加，确保它不会被按钮遮挡（浮在最上层）
+            bottomPanel.Controls.AddRange(new Control[] { btnPassType, btnMultiplier, pnlMaxBonus, pnlAmount, chkOnlySelected, lblHint, lblBadge });
+            lblBadge.BringToFront();
+        }
+
+        private void BtnPassType_Click(object sender, EventArgs e)
+        {
+            int matchCount = GetSelectedMatchCount();
+            bool hasSingle = CheckHasSingle();
+            if (matchCount == 0) return;
+
+            using (var form = new PassTypeForm(matchCount, hasSingle, _currentPassType))
+            {
+                if (form.ShowDialog() == DialogResult.OK)
+                {
+                    _currentPassType = form.SelectedPassType;
+                    btnPassType.Text = _currentPassType;
+                    UpdateBottomPanel();
+                }
+            }
+        }
+
+        private void BtnMultiplier_Click(object sender, EventArgs e)
+        {
+            using (var form = new MultiplierForm(_currentMultiplier))
+            {
+                if (form.ShowDialog() == DialogResult.OK)
+                {
+                    _currentMultiplier = form.SelectedMultiplier;
+                    btnMultiplier.Text = $"{_currentMultiplier} 倍";
+                    UpdateBottomPanel();
+                }
+            }
+        }
+
+        private void ChkOnlySelected_CheckedChanged(object sender, EventArgs e)
+        {
+            bool onlySel = chkOnlySelected.Checked;
+            foreach (Control ctrl in matchListPanel.Controls)
+            {
+                if (ctrl is FlowLayoutPanel dayContainer)
+                {
+                    var cardsPanel = dayContainer.Controls.OfType<FlowLayoutPanel>().FirstOrDefault();
+                    if (cardsPanel != null)
+                    {
+                        foreach (MatchCardControl card in cardsPanel.Controls.OfType<MatchCardControl>())
+                        {
+                            if (!onlySel || (card.MatchData.SelectedHad.Count > 0 || card.MatchData.SelectedHhad.Count > 0))
+                                card.Visible = true;
+                            else
+                                card.Visible = false;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 核心：更新底部模块状态和计算
+        public void UpdateBottomPanel(bool forceResetPassType = false)
+        {
+            var selectedMatches = _allCards.Where(c => c.MatchData.SelectedHad.Count > 0 || c.MatchData.SelectedHhad.Count > 0).ToList();
+            int matchCount = selectedMatches.Count;
+
+            if (matchCount == 0)
+            {
+                bottomPanel.Visible = false;
+                if (chkOnlySelected.Checked) ChkOnlySelected_CheckedChanged(null, null);
+                return;
+            }
+
+            bottomPanel.Visible = true;
+
+            bool hasSingle = CheckHasSingle();
+
+            // 如果只选 1 场且不支持单关，显示提示文字并隐藏相关操作控件
+            if (matchCount == 1 && !hasSingle)
+            {
+                lblHint.Visible = true;
+                lblHint.BringToFront();
+
+                btnPassType.Visible = false;
+                lblBadge.Visible = false;
+                btnMultiplier.Visible = false;
+
+                pnlMaxBonus.Visible = false;
+                pnlAmount.Visible = false;
+
+                chkOnlySelected.Visible = false;
+
+                if (chkOnlySelected.Checked) ChkOnlySelected_CheckedChanged(null, null);
+                return;
+            }
+
+            // 其他合法情况，显示操作控件，隐藏提示
+            lblHint.Visible = false;
+            btnPassType.Visible = true;
+            lblBadge.Visible = true;
+            btnMultiplier.Visible = true;
+
+            pnlMaxBonus.Visible = true;
+            pnlAmount.Visible = true;
+
+            chkOnlySelected.Visible = true;
+
+            lblBadge.Text = matchCount.ToString();
+
+            if (forceResetPassType || string.IsNullOrEmpty(_currentPassType) || !IsPassTypeValid(_currentPassType, matchCount, hasSingle))
+            {
+                if (matchCount == 1 && hasSingle) _currentPassType = "单关";
+                else if (matchCount >= 2) _currentPassType = $"{matchCount}串1";
+                btnPassType.Text = _currentPassType;
+            }
+
+            CalculateAmountAndBonus(selectedMatches);
+
+            if (chkOnlySelected.Checked) ChkOnlySelected_CheckedChanged(null, null);
+        }
+
+        private bool IsPassTypeValid(string passType, int matchCount, bool hasSingle)
+        {
+            if (passType == "单关") return matchCount == 1 && hasSingle;
+            if (passType.EndsWith("串1"))
+            {
+                if (int.TryParse(passType.Replace("串1", ""), out int x))
+                    return x >= 2 && x <= matchCount;
+            }
+            return false;
+        }
+
+        private int GetSelectedMatchCount()
+        {
+            return _allCards.Count(c => c.MatchData.SelectedHad.Count > 0 || c.MatchData.SelectedHhad.Count > 0);
+        }
+
+        // 判断当前选中的玩法是否支持单关
+        private bool CheckHasSingle()
+        {
+            var selectedMatches = _allCards.Where(c => c.MatchData.SelectedHad.Count > 0 || c.MatchData.SelectedHhad.Count > 0).ToList();
+            if (selectedMatches.Count == 1)
+            {
+                var match = selectedMatches[0].MatchData;
+                // 根据用户实际选择的玩法来检查对应的单关标志
+                if (match.SelectedHad.Count > 0 && match.HadIsSingle) return true;
+                if (match.SelectedHhad.Count > 0 && match.HhadIsSingle) return true;
+            }
+            return false;
+        }
+
+        private void CalculateAmountAndBonus(List<MatchCardControl> selectedMatches)
+        {
+            int N = selectedMatches.Count;
+            if (N == 0) return;
+
+            var oddsList = new List<List<double>>();
+            foreach (var match in selectedMatches)
+            {
+                var odds = new List<double>();
+                foreach (var h in match.MatchData.SelectedHad)
+                {
+                    if (double.TryParse(match.MatchData.GetHadOdds(h), out double o)) odds.Add(o);
+                }
+                foreach (var h in match.MatchData.SelectedHhad)
+                {
+                    if (double.TryParse(match.MatchData.GetHhadOdds(h), out double o)) odds.Add(o);
+                }
+                if (odds.Count > 0) oddsList.Add(odds);
+            }
+
+            if (oddsList.Count == 0) return;
+
+            int betCount = 0;
+            double maxBonus = 0;
+
+            if (_currentPassType == "单关")
+            {
+                foreach (var odds in oddsList)
+                {
+                    betCount += odds.Count;
+                    maxBonus += odds.Max() * 2 * _currentMultiplier;
+                }
+            }
+            else
+            {
+                int M = int.Parse(_currentPassType.Replace("串1", ""));
+                var combinations = GetCombinations(oddsList, M);
+
+                foreach (var combo in combinations)
+                {
+                    double comboMax = 1;
+                    int comboBets = 1;
+                    foreach (var odds in combo)
+                    {
+                        comboMax *= odds.Max();
+                        comboBets *= odds.Count;
+                    }
+
+                    betCount += comboBets;
+                    maxBonus += comboMax * comboBets * 2;
+                }
+            }
+
+            double finalAmount = betCount * 2 * _currentMultiplier;
+            double finalMaxBonus = maxBonus * _currentMultiplier;
+
+            // 赋值给拆分后的 Value 标签
+            lblMaxBonusValue.Text = $"{finalMaxBonus:F2} 元";
+            lblAmountValue.Text = $"{finalAmount:F2} 元";
+        }
+
+        private List<List<List<double>>> GetCombinations(List<List<double>> list, int k)
+        {
+            var result = new List<List<List<double>>>();
+            void Combine(int start, List<List<double>> current)
+            {
+                if (current.Count == k) { result.Add(new List<List<double>>(current)); return; }
+                for (int i = start; i < list.Count; i++)
+                {
+                    current.Add(list[i]);
+                    Combine(i + 1, current);
+                    current.RemoveAt(current.Count - 1);
+                }
+            }
+            Combine(0, new List<List<double>>());
+            return result;
+        }
+
         private ToolStripButton CreateAITabButton(string text, AIPlatform platform)
         {
             var btn = new ToolStripButton(text)
             {
-                DisplayStyle = ToolStripItemDisplayStyle.ImageAndText, // 同时显示图标和文字
+                DisplayStyle = ToolStripItemDisplayStyle.ImageAndText,
                 Font = new Font("微软雅黑", 10F),
                 Padding = new Padding(8, 0, 8, 0),
                 CheckOnClick = false,
                 Tag = platform,
-                TextImageRelation = TextImageRelation.ImageBeforeText, // 图标在文字左侧
+                TextImageRelation = TextImageRelation.ImageBeforeText,
                 ImageAlign = ContentAlignment.MiddleLeft,
                 TextAlign = ContentAlignment.MiddleRight,
-                Image = GetPlatformIcon(platform) // 加载图标
+                Image = GetPlatformIcon(platform)
             };
             btn.Click += (s, e) => SwitchAIPlatform(platform);
             return btn;
         }
 
-        // 获取平台图标（优先读取本地 png，如果没有则动态绘制）
         private Image GetPlatformIcon(AIPlatform platform)
         {
             string fileName = platform switch
@@ -197,14 +495,12 @@ namespace SporteryForFun
                 _ => ""
             };
 
-            // 1. 尝试从程序运行目录读取图标（如果你手头有官方图标，直接放到 bin/Debug 下即可）
             if (File.Exists(fileName))
             {
                 try { return Image.FromFile(fileName); }
-                catch { /* 忽略读取失败，走动态绘制 */ }
+                catch { }
             }
 
-            // 2. 如果本地没有，用代码动态画一个漂亮的彩色圆圈+首字母作为占位图
             Bitmap bmp = new Bitmap(20, 20);
             using (Graphics g = Graphics.FromImage(bmp))
             {
@@ -223,13 +519,7 @@ namespace SporteryForFun
                     default: bgColor = Color.Gray; letter = "?"; break;
                 }
 
-                // 画背景圆
-                using (Brush b = new SolidBrush(bgColor))
-                {
-                    g.FillEllipse(b, 0, 0, 19, 19);
-                }
-
-                // 画文字
+                using (Brush b = new SolidBrush(bgColor)) g.FillEllipse(b, 0, 0, 19, 19);
                 using (Font f = new Font("Arial", 11F, FontStyle.Bold))
                 using (Brush textBrush = new SolidBrush(Color.White))
                 {
@@ -263,10 +553,7 @@ namespace SporteryForFun
                 _ => false
             };
 
-            if (isOnSameHost)
-            {
-                return;
-            }
+            if (isOnSameHost) return;
 
             string targetUrl = _platformLastUrls.TryGetValue(platform, out var lastUrl) && !string.IsNullOrEmpty(lastUrl)
                 ? lastUrl
@@ -288,17 +575,13 @@ namespace SporteryForFun
             await FetchMatchesAsync();
         }
 
-        private void BtnCollapse_Click(object sender, EventArgs e)
-        {
-            isListCollapsed = !isListCollapsed;
-            matchListPanel.Visible = !isListCollapsed;
-            btnCollapse.Text = isListCollapsed ? "▼" : "▲";
-        }
-
         private async Task FetchMatchesAsync()
         {
-            lblHeaderInfo.Text = "正在请求实时数据...";
             matchListPanel.Controls.Clear();
+            _allCards.Clear();
+            bottomPanel.Visible = false;
+            Label lblLoading = new Label { Text = "正在请求实时数据...", AutoSize = true, Font = new Font("微软雅黑", 12F), Padding = new Padding(10) };
+            matchListPanel.Controls.Add(lblLoading);
 
             try
             {
@@ -315,29 +598,117 @@ namespace SporteryForFun
 
                 var matches = ParseMatches(doc.RootElement);
 
+                matchListPanel.Controls.Clear();
+
                 if (matches.Count > 0)
                 {
-                    var firstDate = DateTime.Parse(matches[0].MatchDate);
-                    string[] weekDays = { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
-                    string weekDay = weekDays[(int)firstDate.DayOfWeek];
-                    lblHeaderInfo.Text = $"{firstDate.Month}-{firstDate.Day} {weekDay}  共{matches.Count}场";
+                    var groupedMatches = matches
+                        .GroupBy(m => m.MatchNum.Length >= 2 ? m.MatchNum.Substring(0, 2) : "00")
+                        .OrderBy(g => g.Key);
 
-                    foreach (var match in matches)
+                    bool isFirstGroup = true;
+
+                    foreach (var group in groupedMatches)
                     {
-                        var card = new MatchCardControl(match);
-                        card.OnMatchClicked += Card_OnMatchClicked;
-                        matchListPanel.Controls.Add(card);
+                        var groupMatches = group.ToList();
+                        var firstMatch = groupMatches[0];
+
+                        DayOfWeek targetDayOfWeek = group.Key switch
+                        {
+                            "10" => DayOfWeek.Monday,
+                            "20" => DayOfWeek.Tuesday,
+                            "30" => DayOfWeek.Wednesday,
+                            "40" => DayOfWeek.Thursday,
+                            "50" => DayOfWeek.Friday,
+                            "60" => DayOfWeek.Saturday,
+                            "70" => DayOfWeek.Sunday,
+                            _ => DayOfWeek.Monday
+                        };
+
+                        string[] weekDays = { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
+                        string weekDayStr = weekDays[(int)targetDayOfWeek];
+                        string dateStr = "";
+
+                        if (DateTime.TryParse(firstMatch.MatchDate, out var dt))
+                        {
+                            int loopCount = 7;
+                            while (dt.DayOfWeek != targetDayOfWeek && loopCount > 0)
+                            {
+                                dt = dt.AddDays(-1);
+                                loopCount--;
+                            }
+                            dateStr = $"{dt.Month}-{dt.Day} {weekDayStr}";
+                        }
+                        else
+                        {
+                            dateStr = $"未知日期 {weekDayStr}";
+                        }
+
+                        if (!isFirstGroup)
+                        {
+                            Panel divider = new Panel { Width = 680, Height = 1, BackColor = Color.FromArgb(200, 200, 200), Margin = new Padding(0, 10, 0, 10) };
+                            matchListPanel.Controls.Add(divider);
+                        }
+
+                        FlowLayoutPanel dayContainer = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Width = 700, Margin = new Padding(0), BackColor = Color.Transparent };
+
+                        Panel headerPanel = new Panel { Width = 680, Height = 40, BackColor = Color.White, Margin = new Padding(0) };
+                        headerPanel.Paint += (s, e) => e.Graphics.DrawLine(new Pen(Color.FromArgb(220, 220, 220), 1), 0, headerPanel.Height - 1, headerPanel.Width, headerPanel.Height - 1);
+
+                        Label lblHeader = new Label { Text = $"{dateStr}  共{groupMatches.Count}场", Font = new Font("微软雅黑", 12F), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(15, 0, 0, 0) };
+
+                        Button btnToggle = new Button { Text = isFirstGroup ? "▲" : "▼", Dock = DockStyle.Right, Width = 45, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, BackColor = Color.Transparent };
+                        btnToggle.FlatAppearance.BorderSize = 0;
+
+                        headerPanel.Controls.Add(lblHeader);
+                        headerPanel.Controls.Add(btnToggle);
+
+                        FlowLayoutPanel cardsPanel = new FlowLayoutPanel
+                        {
+                            FlowDirection = FlowDirection.TopDown,
+                            WrapContents = false,
+                            AutoSize = true,
+                            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                            Width = 700,
+                            Padding = new Padding(0, 5, 0, 0),
+                            Margin = new Padding(0),
+                            Visible = isFirstGroup
+                        };
+
+                        foreach (var match in groupMatches)
+                        {
+                            var card = new MatchCardControl(match);
+                            card.OnMatchClicked += Card_OnMatchClicked;
+                            card.OnSelectionChanged += Card_OnSelectionChanged;
+                            cardsPanel.Controls.Add(card);
+                            _allCards.Add(card);
+                        }
+
+                        btnToggle.Click += (s, e) =>
+                        {
+                            cardsPanel.Visible = !cardsPanel.Visible;
+                            btnToggle.Text = cardsPanel.Visible ? "▲" : "▼";
+                        };
+
+                        dayContainer.Controls.Add(headerPanel);
+                        dayContainer.Controls.Add(cardsPanel);
+                        matchListPanel.Controls.Add(dayContainer);
+
+                        isFirstGroup = false;
                     }
                 }
                 else
                 {
-                    lblHeaderInfo.Text = "当前暂无竞猜场次";
+                    Label lblEmpty = new Label { Text = "当前暂无竞猜场次", AutoSize = true, Font = new Font("微软雅黑", 12F), Padding = new Padding(10) };
+                    matchListPanel.Controls.Add(lblEmpty);
                 }
             }
             catch (Exception ex)
             {
-                lblHeaderInfo.Text = "获取数据失败";
-                MessageBox.Show($"请求失败: {ex.Message}\n\n可能原因：\n1. 当前网络被地理封锁(403)；\n2. 接口已更改。", "提示");
+                matchListPanel.Controls.Clear();
+                Label lblError = new Label { Text = "获取数据失败", AutoSize = true, Font = new Font("微软雅黑", 12F), Padding = new Padding(10) };
+                matchListPanel.Controls.Add(lblError);
+                MessageBox.Show($"请求失败: {ex.Message}", "提示");
             }
         }
 
@@ -356,8 +727,10 @@ namespace SporteryForFun
                     LeagueAbbName = GetStr(m, "leagueAbbName") ?? "未知联赛",
                     LeagueAllName = GetStr(m, "leagueAllName") ?? "未知联赛",
                     BackColor = GetStr(m, "backColor") ?? "FF3333",
-                    HomeTeam = GetStr(m, "homeTeamAllName") ?? "主队",
-                    AwayTeam = GetStr(m, "awayTeamAllName") ?? "客队",
+                    HomeTeamName = GetStr(m, "homeTeamAllName") ?? "主队",
+                    AwayTeamName = GetStr(m, "awayTeamAllName") ?? "客队",
+                    HomeTeamAbbName = GetStr(m, "homeTeamAbbName") ?? "主队",
+                    AwayTeamAbbName = GetStr(m, "awayTeamAbbName") ?? "客队",
                     HomeRank = GetStr(m, "homeRank") ?? "",
                     AwayRank = GetStr(m, "awayRank") ?? "",
                     MatchDate = GetStr(m, "matchDate") ?? "",
@@ -380,9 +753,32 @@ namespace SporteryForFun
                     model.HhadLose = GetStr(hhad, "a") ?? "-";
                 }
 
+                if (m.TryGetProperty("poolList", out var poolList) && poolList.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var pool in poolList.EnumerateArray())
+                    {
+                        string poolCode = GetStr(pool, "poolCode");
+                        bool isSingle = (pool.TryGetProperty("bettingSingle", out var bs) &&
+                                        ((bs.ValueKind == JsonValueKind.Number && bs.GetInt32() == 1) ||
+                                         (bs.ValueKind == JsonValueKind.True))) ||
+                                        (pool.TryGetProperty("single", out var s) &&
+                                        ((s.ValueKind == JsonValueKind.Number && s.GetInt32() == 1) ||
+                                         (s.ValueKind == JsonValueKind.True)));
+
+                        if (poolCode == "HAD")
+                        {
+                            model.HadIsSingle = isSingle;
+                        }
+                        else if (poolCode == "HHAD")
+                        {
+                            model.HhadIsSingle = isSingle;
+                        }
+                    }
+                }
+
                 matches.Add(model);
             }
-            return matches.OrderBy(x => x.MatchId).ToList();
+            return matches.OrderBy(x => x.MatchNum).ToList();
         }
 
         private void Walk(JsonElement element, List<JsonElement> results)
@@ -404,14 +800,12 @@ namespace SporteryForFun
             }
         }
 
-        private string GetStr(JsonElement element, string propName)
-        {
-            return element.TryGetProperty(propName, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-        }
+        private string GetStr(JsonElement element, string propName) => element.TryGetProperty(propName, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        private string GetNumber(JsonElement element, string propName) => element.TryGetProperty(propName, out var v) && v.ValueKind == JsonValueKind.Number ? v.ToString() : null;
 
-        private string GetNumber(JsonElement element, string propName)
+        private void Card_OnSelectionChanged(object sender, MatchModel match)
         {
-            return element.TryGetProperty(propName, out var v) && v.ValueKind == JsonValueKind.Number ? v.ToString() : null;
+            UpdateBottomPanel();
         }
 
         private async void Card_OnMatchClicked(object sender, MatchModel match)
@@ -419,10 +813,9 @@ namespace SporteryForFun
             if (webView.CoreWebView2 == null) return;
 
             string dateStr = GetChineseDate(match.MatchDate);
-            string prompt = $"请根据最新的数据分析一下北京时间{dateStr}的{match.LeagueAllName}比赛，{match.HomeTeam}对战{match.AwayTeam}。请分析一下双方球队球员总价、球队战力、可能的比赛走势，以及各个平台预测的可能比分。";
+            string prompt = $"请根据最新的数据分析一下北京时间{dateStr}的{match.LeagueAllName}比赛，{match.HomeTeamName}对战{match.AwayTeamName}。请分析一下双方球队球员总价、球队战力、可能的比赛走势，以及各个平台预测的可能比分。";
 
             string currentHost = webView.Source?.Host ?? "";
-
             bool isOnTargetPlatform = _currentPlatform switch
             {
                 AIPlatform.DeepSeek => currentHost.Contains("deepseek.com"),
@@ -447,10 +840,7 @@ namespace SporteryForFun
                     };
                 webView.CoreWebView2.Navigate(targetUrl);
             }
-            else
-            {
-                await InjectPromptAndSendAsync(prompt, _currentPlatform);
-            }
+            else await InjectPromptAndSendAsync(prompt, _currentPlatform);
         }
 
         private async void CoreWebView2_NavigationCompleted(object sender, Microsoft.Web.WebView2.Core.CoreWebView2NavigationCompletedEventArgs e)
@@ -467,7 +857,6 @@ namespace SporteryForFun
         private async Task InjectPromptAndSendAsync(string prompt, AIPlatform platform)
         {
             string safePrompt = JsonSerializer.Serialize(prompt);
-
             string platformJs = platform switch
             {
                 AIPlatform.DeepSeek => GetDeepSeekJs(safePrompt),
@@ -476,11 +865,7 @@ namespace SporteryForFun
                 AIPlatform.Wenxin => GetWenxinJs(safePrompt),
                 _ => ""
             };
-
-            if (!string.IsNullOrEmpty(platformJs))
-            {
-                await webView.CoreWebView2.ExecuteScriptAsync(platformJs);
-            }
+            if (!string.IsNullOrEmpty(platformJs)) await webView.CoreWebView2.ExecuteScriptAsync(platformJs);
         }
 
         private string GetDeepSeekJs(string safePrompt) => $@"
