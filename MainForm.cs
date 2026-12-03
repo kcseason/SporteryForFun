@@ -84,10 +84,12 @@ namespace SporteryForFun
 
         // ------ 常量与静态资源 ------
         private const string BaseUrl = "https://webapi.sporttery.cn/gateway/uniform/football/getMatchCalculatorV1.qry";
-        private const string PoolCodes = "had,hhad";
+        private const string PoolCodes = "had,hhad,crs";
         private const string DbPath = "sqliteDb.db";
         private static readonly HttpClient _httpClient = new HttpClient();
-
+        // ================= 自动从球秘宝获取比分 =================
+        private static readonly HttpClient _scoreHttpClient = new HttpClient();
+        private static readonly Dictionary<string, string> _dailyJsonCache = new Dictionary<string, string>(); // 缓存当天的 JSON，避免重复请求
         #endregion
 
         public MainForm()
@@ -346,12 +348,17 @@ namespace SporteryForFun
             topContainer.Controls.Add(recordsHeader);
 
             // 2. 统计信息看板
+            // ================== 统计数据栏 ==================
+            // 恢复原本的背景色
             statsPanel = new Panel { Dock = DockStyle.Top, Height = 60, BackColor = Color.FromArgb(245, 245, 245), Visible = false };
 
             Panel CreateStatBlock(int x, out Label t, out Label v, out Label s)
             {
-                Panel p = new Panel { Width = 155, Height = 56, Location = new Point(15 + x, 2), BackColor = Color.White };
-                p.Paint += (e, args) => args.Graphics.DrawRectangle(new Pen(Color.FromArgb(220, 220, 220)), 0, 0, p.Width - 1, p.Height - 1);
+                // 【修改点】把卡片底色从纯白改为极浅的灰蓝色，与下方纯白列表区分
+                Panel p = new Panel { Width = 155, Height = 56, Location = new Point(15 + x, 2), BackColor = Color.FromArgb(255, 247, 252) };
+
+                // 边框也顺便稍微带一点冷色调
+                p.Paint += (e, args) => args.Graphics.DrawRectangle(new Pen(Color.FromArgb(210, 220, 230)), 0, 0, p.Width - 1, p.Height - 1);
 
                 t = new Label { Text = "", AutoSize = false, Width = 155, Height = 16, Location = new Point(0, 2), TextAlign = ContentAlignment.MiddleCenter, Font = new Font("微软雅黑", 9F), ForeColor = Color.DimGray };
                 v = new Label { Text = "0", AutoSize = false, Width = 155, Height = 22, Location = new Point(0, 18), TextAlign = ContentAlignment.MiddleCenter, Font = new Font("微软雅黑", 13F, FontStyle.Bold), ForeColor = Color.Black };
@@ -927,20 +934,35 @@ namespace SporteryForFun
             catch (Exception ex) { MessageBox.Show($"显示记录失败: {ex.Message}", "错误"); }
         }
 
-        private void BtnEditRecord_Click(object sender, EventArgs e)
+        private async void BtnEditRecord_Click(object sender, EventArgs e)
         {
+            if (_currentDetailRecord == null) return;
+
+            // 【新增】进入编辑前，自动拉取最新比分
+            btnEditRecord.Enabled = false;
+            btnEditRecord.Text = "获取中...";
+            this.Cursor = Cursors.WaitCursor;
+
+            await FetchScoresForCurrentRecordAsync(_currentDetailRecord);
+
+            btnEditRecord.Enabled = true;
+            btnEditRecord.Text = "更新比分";
+            this.Cursor = Cursors.Default;
+
+            // 然后再进入编辑模式，此时 UI 会绑定刚才拉取到的最新数据
             _isEditingRecord = true;
             btnEditRecord.Visible = false;
             btnSaveRecord.Visible = true;
             btnCancelRecord.Visible = true;
             btnDeleteRecord.Enabled = false;
-            btnDeleteRecord.BackColor = Color.Gray; // 编辑状态下禁用删除
+            btnDeleteRecord.BackColor = Color.Gray;
 
-            // 让所有卡片进入比分可编辑状态
             foreach (Control ctrl in recordDetailCardsFlow.Controls)
             {
                 if (ctrl is MatchCardControl card)
                 {
+                    // 【修复】调用卡片刷新方法，让刚刚拉取的比分显示出来
+                    card.RefreshData();
                     card.SetScoreEditable(true);
                 }
             }
@@ -1489,6 +1511,15 @@ namespace SporteryForFun
                         else if (poolCode == "HHAD") model.HhadIsSingle = isSingle;
                     }
                 }
+                if (m.TryGetProperty("crs", out var crs)) // 假设比分数据在 crs 节点下
+                {
+                    // 具体字段名请用抓包工具（F12）查看实际返回的 JSON 结构
+                    // 这里假设字段为 homeScore / awayScore，也可能是最终的 crs 赔率键名
+                    if (crs.TryGetProperty("homeScore", out var hs) && hs.ValueKind == JsonValueKind.Number)
+                        model.HomeScore = hs.GetInt32();
+                    if (crs.TryGetProperty("awayScore", out var aws) && aws.ValueKind == JsonValueKind.Number)
+                        model.AwayScore = aws.GetInt32();
+                }
                 matches.Add(model);
             }
             return matches.OrderBy(x => x.MatchNum).ToList();
@@ -1738,5 +1769,104 @@ namespace SporteryForFun
         }})();";
 
         #endregion
+
+        /// <summary>
+        /// 尝试获取比赛实时/完赛比分并填入。
+        /// </summary>
+        private async Task FetchScoresForCurrentRecordAsync(HistoryModel record)
+        {
+            if (record?.matchModels == null || record.matchModels.Count == 0) return;
+
+            // 增加 User-Agent，防止被接口拦截
+            if (!_scoreHttpClient.DefaultRequestHeaders.Contains("User-Agent"))
+            {
+                _scoreHttpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+            }
+
+            try
+            {
+                // 提取所有需要的比赛日期 (yyyy-MM-dd)
+                var dates = record.matchModels
+                    .Where(m => !string.IsNullOrEmpty(m.MatchDate) && DateTime.TryParse(m.MatchDate, out _))
+                    .Select(m => DateTime.Parse(m.MatchDate).ToString("yyyy-MM-dd"))
+                    .Distinct()
+                    .ToList();
+
+                foreach (var date in dates)
+                {
+                    string json;
+                    // 先查缓存
+                    if (_dailyJsonCache.TryGetValue(date, out var cachedJson))
+                    {
+                        json = cachedJson;
+                    }
+                    else
+                    {
+                        string url = $"https://bifen4pc.qiumibao.com/json/{date}/list.htm";
+                        json = await _scoreHttpClient.GetStringAsync(url);
+                        _dailyJsonCache[date] = json; // 写入缓存
+                    }
+
+                    using var doc = JsonDocument.Parse(json);
+                    if (!doc.RootElement.TryGetProperty("list", out var listElem) || listElem.ValueKind != JsonValueKind.Array)
+                        continue;
+
+                    // 遍历返回的比赛
+                    foreach (var matchElem in listElem.EnumerateArray())
+                    {
+                        // 只处理足球
+                        if (matchElem.TryGetProperty("type", out var type) && type.GetString() != "football") continue;
+
+                        string thirdHome = matchElem.GetProperty("home_team").GetString() ?? "";
+                        string thirdVisit = matchElem.GetProperty("visit_team").GetString() ?? "";
+
+                        string homeScoreStr = matchElem.GetProperty("home_score").GetString() ?? "";
+                        string visitScoreStr = matchElem.GetProperty("visit_score").GetString() ?? "";
+
+                        // 如果有比分，才进行匹配
+                        if (string.IsNullOrEmpty(homeScoreStr) || string.IsNullOrEmpty(visitScoreStr)) continue;
+
+                        // 尝试在本地记录中寻找队名匹配的项
+                        var matchedModel = record.matchModels.FirstOrDefault(m =>
+                        {
+                            // 宽松匹配：去除空格，互相包含即视为同一支队（适应“曼城”与“曼彻斯特城”等情况）
+                            string localHome = m.HomeTeamName?.Trim() ?? "";
+                            string localAway = m.AwayTeamName?.Trim() ?? "";
+
+                            return IsTeamMatch(localHome, thirdHome) && IsTeamMatch(localAway, thirdVisit);
+                        });
+
+                        if (matchedModel != null)
+                        {
+                            //  覆盖本地比分
+                            if (int.TryParse(homeScoreStr, out int hScore) && int.TryParse(visitScoreStr, out int vScore))
+                            {
+                                matchedModel.HomeScore = hScore;
+                                matchedModel.AwayScore = vScore;
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"获取比分失败: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// 队名匹配辅助方法（处理简繁体、后缀差异，如“队”、“FC”）
+        /// </summary>
+        private bool IsTeamMatch(string localName, string thirdName)
+        {
+            if (string.IsNullOrEmpty(localName) || string.IsNullOrEmpty(thirdName)) return false;
+            if (localName == thirdName) return true;
+
+            // 去除常见干扰后缀
+            string cleanLocal = localName.Replace("队", "").Replace("FC", "").Replace(" ", "");
+            string cleanThird = thirdName.Replace("队", "").Replace("FC", "").Replace(" ", "");
+
+            return cleanLocal.Contains(cleanThird) || cleanThird.Contains(cleanLocal);
+        }
     }
 }

@@ -4,42 +4,84 @@
     using System.Collections.Generic;
     using System.Drawing;
     using System.Drawing.Drawing2D;
-    using System.Linq;
     using System.Windows.Forms;
 
+    /// <summary>
+    /// 比赛卡片控件。用于显示单场比赛的赔率、比分输入以及选中状态。
+    /// 支持只读模式（用于查看历史记录明细）。
+    /// </summary>
     public class MatchCardControl : UserControl
     {
+        #region 1. 属性、事件与字段
+
         public MatchModel MatchData { get; private set; }
         public bool IsReadOnly { get; private set; }
-        private bool _isScoreEditable = false;
-        private bool _isUpdatingUI = false;
 
-        public event EventHandler<MatchModel> OnMatchClicked;
-        public event EventHandler<MatchModel> OnSelectionChanged;
-        public event EventHandler<MatchModel> OnInfoClicked;
-        public event Action<MatchCardControl> OnScoreChanged;
+        private bool _isScoreEditable = false; // 标记当前是否允许修改比分
+        private bool _isUpdatingUI = false;    // 防止代码触发 TextChanged 导致的死循环
+
+        // 事件定义
+        public event EventHandler<MatchModel> OnMatchClicked;       // 点击“分析”事件
+        public event EventHandler<MatchModel> OnSelectionChanged;   // 赔率选择改变事件
+        public event EventHandler<MatchModel> OnInfoClicked;        // 点击“资讯”事件
+        public event Action<MatchCardControl> OnScoreChanged;       // 比分改变事件
+
+        // --- 控件引用缓存 (优化点：避免使用 Controls.Find 导致性能低下) ---
+        private Label _lblMatchNum, _lblLeague, _lblTime;
+        private Panel _pnlTeams;
+        private Label _lblHomeRank, _lblHomeTeam, _lblVs, _lblScoreDisplay, _lblColon, _lblAwayTeam, _lblAwayRank;
+        private TextBox _txtHomeScore, _txtAwayScore;
 
         private Panel _pnlHadWin, _pnlHadDraw, _pnlHadLose;
         private Panel _pnlHhadWin, _pnlHhadDraw, _pnlHhadLose;
 
+        // --- 字体缓存 (优化点：避免高频 new Font 导致 GDI 句柄泄漏) ---
+        private readonly Font _textFont = new Font("微软雅黑", 10F);
+        private readonly Font _oddsFont = new Font("微软雅黑", 11F);
+        private readonly Font _oddsFontBold = new Font("微软雅黑", 11F, FontStyle.Bold);
+        private readonly Font _textFontBold = new Font("微软雅黑", 10F, FontStyle.Bold);
+
+        #endregion
+
         public MatchCardControl(MatchModel match, bool readOnly = false)
         {
-            // 【新增】开启双缓冲和优化绘制
+            // 【核心优化】开启双缓冲和优化绘制，防止动态加载时闪烁
             this.SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
             this.UpdateStyles();
 
             this.MatchData = match;
             this.IsReadOnly = readOnly;
+
             InitializeUI();
             BindData();
         }
 
+        /// <summary>
+        /// 设置比分是否可编辑。如果是，则显示输入框；否则显示文本。
+        /// </summary>
         public void SetScoreEditable(bool editable)
         {
             _isScoreEditable = editable;
-            var pnlTeams = (Panel)this.Controls.Find("pnlTeams", true)[0];
-            ArrangeTeams(pnlTeams);
+            ArrangeTeams(_pnlTeams);
         }
+
+        /// <summary>
+        /// 刷新卡片的界面数据（用于比分拉取下来后，更新UI文本框显示）
+        /// </summary>
+        public void RefreshData()
+        {
+            // 借助 _isUpdatingUI 防止触发 TextChanged 联动
+            _isUpdatingUI = true;
+            _txtHomeScore.Text = MatchData.HomeScore?.ToString() ?? "";
+            _txtAwayScore.Text = MatchData.AwayScore?.ToString() ?? "";
+            _isUpdatingUI = false;
+
+            // 更新布局和未中赔率的置灰状态
+            ArrangeTeams(_pnlTeams);
+            UpdateOddsGreyedOutState();
+        }
+
+        #region 2. UI 初始化与布局构建
 
         private void InitializeUI()
         {
@@ -49,15 +91,18 @@
             this.Margin = new Padding(0, 0, 0, 10);
             this.Cursor = IsReadOnly ? Cursors.Default : Cursors.Hand;
 
+            // ---------- 1. 左侧：比赛编号、联赛、时间 ----------
             Panel leftPanel = new Panel { Dock = DockStyle.Left, Width = 80 };
-            Label lblMatchNum = new Label { Name = "lblMatchNum", Font = new Font("微软雅黑", 12F, FontStyle.Bold), Location = new Point(10, 20), AutoSize = true };
-            Label lblLeague = new Label { Name = "lblLeague", BackColor = Color.Maroon, ForeColor = Color.White, Font = new Font("微软雅黑", 9F), Location = new Point(10, 45), AutoSize = true, Padding = new Padding(4, 2, 4, 2) };
-            Label lblTime = new Label { Name = "lblTime", Font = new Font("微软雅黑", 10F), Location = new Point(10, 70), AutoSize = true };
-            leftPanel.Controls.AddRange(new Control[] { lblMatchNum, lblLeague, lblTime });
+            _lblMatchNum = new Label { Name = "lblMatchNum", Font = new Font("微软雅黑", 12F, FontStyle.Bold), Location = new Point(10, 20), AutoSize = true };
+            _lblLeague = new Label { Name = "lblLeague", BackColor = Color.Maroon, ForeColor = Color.White, Font = new Font("微软雅黑", 9F), Location = new Point(10, 45), AutoSize = true, Padding = new Padding(4, 2, 4, 2) };
+            _lblTime = new Label { Name = "lblTime", Font = new Font("微软雅黑", 10F), Location = new Point(10, 70), AutoSize = true };
+            leftPanel.Controls.AddRange(new Control[] { _lblMatchNum, _lblLeague, _lblTime });
 
+            // ---------- 2. 中间主体区域 ----------
             Panel centerPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(5, 0, 0, 0) };
             Panel bodyPanel = new Panel { Dock = DockStyle.Fill };
 
+            // 2.1 右侧操作按钮（只在非只读模式下显示）
             if (!IsReadOnly)
             {
                 Panel rightPanel = new Panel { Dock = DockStyle.Left, Width = 60, BackColor = Color.Transparent, Padding = new Padding(2, 0, 0, 0) };
@@ -77,9 +122,11 @@
                 bodyPanel.Controls.Add(rightPanel);
             }
 
+            // 2.2 赔率表格
             Panel tableContainer = new Panel { Dock = DockStyle.Left, Width = 520, BackColor = Color.Transparent };
             TableLayoutPanel oddsTable = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 2, CellBorderStyle = TableLayoutPanelCellBorderStyle.Single, Margin = new Padding(0), BackColor = ColorTranslator.FromHtml("#EDEDED") };
 
+            // 绘制表格左侧的特殊背景线
             oddsTable.Paint += (s, e) =>
             {
                 var table = (TableLayoutPanel)s;
@@ -101,61 +148,56 @@
             oddsTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33F));
             oddsTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33F));
 
-            Font textFont = new Font("微软雅黑", 10F);
-            Font oddsFont = new Font("微软雅黑", 11F);
-
-            Panel pnlZero = new Panel { Name = "pnlZero", Dock = DockStyle.Fill, BackColor = ColorTranslator.FromHtml("#EDEDED") };
-            pnlZero.Paint += (s, e) =>
+            // 绘制“0”和“让球数”圆圈的方法
+            Action<Panel, string, Func<Color>> drawCircle = (p, text, getBgColor) =>
             {
-                var p = (Panel)s;
-                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                int circleSize = 24;
-                Rectangle rect = new Rectangle((p.Width - circleSize) / 2, (p.Height - circleSize) / 2, circleSize, circleSize);
-                using (Brush bgBrush = new SolidBrush(Color.Gray)) e.Graphics.FillEllipse(bgBrush, rect);
-                using (Font f = new Font("微软雅黑", 11F, FontStyle.Bold))
-                using (Brush textBrush = new SolidBrush(Color.White))
+                p.Paint += (s, e) =>
                 {
-                    StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                    e.Graphics.DrawString("0", f, textBrush, new RectangleF(0, 0, p.Width, p.Height), sf);
-                }
+                    e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    int circleSize = 24;
+                    Rectangle rect = new Rectangle((p.Width - circleSize) / 2, (p.Height - circleSize) / 2, circleSize, circleSize);
+                    using (Brush bgBrush = new SolidBrush(getBgColor())) e.Graphics.FillEllipse(bgBrush, rect);
+                    using (Font f = new Font("微软雅黑", 10F, FontStyle.Bold))
+                    using (Brush textBrush = new SolidBrush(Color.White))
+                    {
+                        StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                        e.Graphics.DrawString(text, f, textBrush, new RectangleF(0, 0, p.Width, p.Height), sf);
+                    }
+                };
             };
+
+            // 第一行左侧 "0"
+            Panel pnlZero = new Panel { Name = "pnlZero", Dock = DockStyle.Fill, BackColor = ColorTranslator.FromHtml("#EDEDED") };
+            drawCircle(pnlZero, "0", () => Color.Gray);
             oddsTable.Controls.Add(pnlZero, 0, 0);
 
-            _pnlHadWin = CreateOptionPanel("胜", "lblHadWin", "h", false, textFont, oddsFont);
+            // 第一行胜平负
+            _pnlHadWin = CreateOptionPanel("胜", "lblHadWin", "h", false, _textFont, _oddsFont);
             _pnlHadWin.Name = "pnlHadWin"; oddsTable.Controls.Add(_pnlHadWin, 1, 0);
-            _pnlHadDraw = CreateOptionPanel("平", "lblHadDraw", "d", false, textFont, oddsFont);
+            _pnlHadDraw = CreateOptionPanel("平", "lblHadDraw", "d", false, _textFont, _oddsFont);
             _pnlHadDraw.Name = "pnlHadDraw"; oddsTable.Controls.Add(_pnlHadDraw, 2, 0);
-            _pnlHadLose = CreateOptionPanel("负", "lblHadLose", "a", false, textFont, oddsFont);
+            _pnlHadLose = CreateOptionPanel("负", "lblHadLose", "a", false, _textFont, _oddsFont);
             _pnlHadLose.Name = "pnlHadLose"; oddsTable.Controls.Add(_pnlHadLose, 3, 0);
 
+            // 第二行左侧 "让球数"
             Panel pnlGoalContainer = new Panel { Name = "pnlGoalContainer", Dock = DockStyle.Fill, BackColor = ColorTranslator.FromHtml("#EDEDED") };
-            pnlGoalContainer.Paint += (s, e) =>
+            drawCircle(pnlGoalContainer, MatchData.GoalLine, () =>
             {
-                var p = (Panel)s;
-                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                string text = MatchData.GoalLine;
-                Color bgColor = Color.LimeGreen;
-                if (string.IsNullOrEmpty(text) || text == "0" || text == "-") { text = "-"; bgColor = Color.Silver; }
-                else if (text.StartsWith("-")) { bgColor = Color.DeepPink; }
-                int circleSize = 24;
-                Rectangle rect = new Rectangle((p.Width - circleSize) / 2, (p.Height - circleSize) / 2, circleSize, circleSize);
-                using (Brush bgBrush = new SolidBrush(bgColor)) e.Graphics.FillEllipse(bgBrush, rect);
-                using (Font f = new Font("微软雅黑", 10F, FontStyle.Bold))
-                using (Brush textBrush = new SolidBrush(Color.White))
-                {
-                    StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                    e.Graphics.DrawString(text, f, textBrush, new RectangleF(0, 0, p.Width, p.Height), sf);
-                }
-            };
+                if (string.IsNullOrEmpty(MatchData.GoalLine) || MatchData.GoalLine == "0" || MatchData.GoalLine == "-") return Color.Silver;
+                if (MatchData.GoalLine.StartsWith("-")) return Color.DeepPink;
+                return Color.LimeGreen;
+            });
             oddsTable.Controls.Add(pnlGoalContainer, 0, 1);
 
-            _pnlHhadWin = CreateOptionPanel("胜", "lblHhadWin", "h", true, textFont, oddsFont);
+            // 第二行让球胜平负
+            _pnlHhadWin = CreateOptionPanel("胜", "lblHhadWin", "h", true, _textFont, _oddsFont);
             _pnlHhadWin.Name = "pnlHhadWin"; oddsTable.Controls.Add(_pnlHhadWin, 1, 1);
-            _pnlHhadDraw = CreateOptionPanel("平", "lblHhadDraw", "d", true, textFont, oddsFont);
+            _pnlHhadDraw = CreateOptionPanel("平", "lblHhadDraw", "d", true, _textFont, _oddsFont);
             _pnlHhadDraw.Name = "pnlHhadDraw"; oddsTable.Controls.Add(_pnlHhadDraw, 2, 1);
-            _pnlHhadLose = CreateOptionPanel("负", "lblHhadLose", "a", true, textFont, oddsFont);
+            _pnlHhadLose = CreateOptionPanel("负", "lblHhadLose", "a", true, _textFont, _oddsFont);
             _pnlHhadLose.Name = "pnlHhadLose"; oddsTable.Controls.Add(_pnlHhadLose, 3, 1);
 
+            // 单关红框和“单”字角标绘制逻辑
             Action<Control, Func<bool>, bool> addBorderAndTagPaint = (pnl, isSingleFunc, isWinCell) =>
             {
                 pnl.Paint += (s, e) =>
@@ -166,6 +208,7 @@
                     {
                         pen.Alignment = PenAlignment.Inset;
                         string name = p.Name;
+                        // 只给胜平负的单元格画红框
                         if (name == "pnlHadWin" || name == "pnlHhadWin" || name == "pnlHadDraw" || name == "pnlHhadDraw" || name == "pnlHadLose" || name == "pnlHhadLose")
                         {
                             e.Graphics.DrawLine(pen, 1, 1, p.Width - 1, 1);
@@ -201,49 +244,56 @@
             tableContainer.Controls.Add(oddsTable);
             bodyPanel.Controls.Add(tableContainer);
 
-            Panel pnlTeams = new Panel { Name = "pnlTeams", Dock = DockStyle.Top, Height = 40, BackColor = Color.Transparent };
-            Label lblHomeRank = new Label { Name = "lblHomeRank", AutoSize = true, Font = new Font("微软雅黑", 9F), ForeColor = Color.Gray, BackColor = Color.Transparent };
-            Label lblHomeTeam = new Label { Name = "lblHomeTeam", AutoSize = true, Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent };
+            // 2.3 顶部：球队信息、比分控件
+            _pnlTeams = new Panel { Name = "pnlTeams", Dock = DockStyle.Top, Height = 40, BackColor = Color.Transparent };
+            _lblHomeRank = new Label { Name = "lblHomeRank", AutoSize = true, Font = new Font("微软雅黑", 9F), ForeColor = Color.Gray, BackColor = Color.Transparent };
+            _lblHomeTeam = new Label { Name = "lblHomeTeam", AutoSize = true, Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent };
 
-            Label lblVs = new Label { Name = "lblVs", AutoSize = true, Text = " VS ", Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent };
-            Label lblScoreDisplay = new Label { Name = "lblScoreDisplay", AutoSize = true, Text = "", Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Red, BackColor = Color.Transparent, Visible = false };
-            TextBox txtHomeScore = new TextBox { Name = "txtHomeScore", Width = 35, Font = new Font("微软雅黑", 12F, FontStyle.Bold), TextAlign = HorizontalAlignment.Center, Visible = false, BorderStyle = BorderStyle.FixedSingle };
-            Label lblColon = new Label { Name = "lblColon", AutoSize = true, Text = " : ", Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent, Visible = false };
-            TextBox txtAwayScore = new TextBox { Name = "txtAwayScore", Width = 35, Font = new Font("微软雅黑", 12F, FontStyle.Bold), TextAlign = HorizontalAlignment.Center, Visible = false, BorderStyle = BorderStyle.FixedSingle };
+            _lblVs = new Label { Name = "lblVs", AutoSize = true, Text = " VS ", Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent };
+            _lblScoreDisplay = new Label { Name = "lblScoreDisplay", AutoSize = true, Text = "", Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Red, BackColor = Color.Transparent, Visible = false };
+            _txtHomeScore = new TextBox { Name = "txtHomeScore", Width = 35, Font = new Font("微软雅黑", 12F, FontStyle.Bold), TextAlign = HorizontalAlignment.Center, Visible = false, BorderStyle = BorderStyle.FixedSingle };
+            _lblColon = new Label { Name = "lblColon", AutoSize = true, Text = " : ", Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent, Visible = false };
+            _txtAwayScore = new TextBox { Name = "txtAwayScore", Width = 35, Font = new Font("微软雅黑", 12F, FontStyle.Bold), TextAlign = HorizontalAlignment.Center, Visible = false, BorderStyle = BorderStyle.FixedSingle };
 
-            Label lblAwayTeam = new Label { Name = "lblAwayTeam", AutoSize = true, Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent };
-            Label lblAwayRank = new Label { Name = "lblAwayRank", AutoSize = true, Font = new Font("微软雅黑", 9F), ForeColor = Color.Gray, BackColor = Color.Transparent };
+            _lblAwayTeam = new Label { Name = "lblAwayTeam", AutoSize = true, Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent };
+            _lblAwayRank = new Label { Name = "lblAwayRank", AutoSize = true, Font = new Font("微软雅黑", 9F), ForeColor = Color.Gray, BackColor = Color.Transparent };
 
+            // 限制只能输入数字
             KeyPressEventHandler onlyDigits = (s, e) => { if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar)) e.Handled = true; };
-            txtHomeScore.KeyPress += onlyDigits;
-            txtAwayScore.KeyPress += onlyDigits;
+            _txtHomeScore.KeyPress += onlyDigits;
+            _txtAwayScore.KeyPress += onlyDigits;
 
+            // 比分输入框内容改变事件
             EventHandler scoreChanged = (s, e) =>
             {
-                if (_isUpdatingUI) return;
+                if (_isUpdatingUI) return; // 防止初始化时触发
                 _isUpdatingUI = true;
-                if (int.TryParse(txtHomeScore.Text, out int h)) MatchData.HomeScore = h;
-                else MatchData.HomeScore = null;
-                if (int.TryParse(txtAwayScore.Text, out int a)) MatchData.AwayScore = a;
-                else MatchData.AwayScore = null;
+                _txtHomeScore.Text = _txtHomeScore.Text.Trim();
+                _txtAwayScore.Text = _txtAwayScore.Text.Trim();
+
+                MatchData.HomeScore = int.TryParse(_txtHomeScore.Text, out int h) ? h : null;
+                MatchData.AwayScore = int.TryParse(_txtAwayScore.Text, out int a) ? a : null;
                 _isUpdatingUI = false;
 
-                UpdateOddsGreyedOutState();
+                UpdateOddsGreyedOutState(); // 更新置灰状态
                 OnScoreChanged?.Invoke(this);
             };
-            txtHomeScore.TextChanged += scoreChanged;
-            txtAwayScore.TextChanged += scoreChanged;
+            _txtHomeScore.TextChanged += scoreChanged;
+            _txtAwayScore.TextChanged += scoreChanged;
 
-            pnlTeams.Controls.AddRange(new Control[] { lblHomeRank, lblHomeTeam, lblVs, lblScoreDisplay, txtHomeScore, lblColon, txtAwayScore, lblAwayTeam, lblAwayRank });
-            pnlTeams.Resize += (s, e) => ArrangeTeams(pnlTeams);
+            _pnlTeams.Controls.AddRange(new Control[] { _lblHomeRank, _lblHomeTeam, _lblVs, _lblScoreDisplay, _txtHomeScore, _lblColon, _txtAwayScore, _lblAwayTeam, _lblAwayRank });
+            _pnlTeams.Resize += (s, e) => ArrangeTeams(_pnlTeams);
 
             centerPanel.Controls.Add(bodyPanel);
-            centerPanel.Controls.Add(pnlTeams);
+            centerPanel.Controls.Add(_pnlTeams);
 
             this.Controls.Add(centerPanel);
             this.Controls.Add(leftPanel);
         }
 
+        /// <summary>
+        /// 创建单个赔率选项面板（包含左侧文字和右侧赔率）
+        /// </summary>
         private Panel CreateOptionPanel(string title, string labelName, string optionCode, bool isHhad, Font textFont, Font oddsFont)
         {
             Panel pnl = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Cursor = IsReadOnly ? Cursors.Default : Cursors.Hand, Margin = new Padding(0) };
@@ -260,6 +310,7 @@
 
             if (!IsReadOnly)
             {
+                // 点击事件：切换选中状态
                 EventHandler cellClick = (s, e) =>
                 {
                     if (lblOdds.Text == "-" || string.IsNullOrEmpty(lblOdds.Text)) return;
@@ -275,7 +326,7 @@
                     else selectedList.Add(optionCode);
 
                     BindOptionData(lblOdds.Name, optionCode, isHhad, lblOdds.Text);
-                    UpdateOddsGreyedOutState();
+                    UpdateOddsGreyedOutState(); // 选中状态改变后，重新评估是否需要置灰
                     OnSelectionChanged?.Invoke(this, this.MatchData);
                 };
                 pnl.Click += cellClick;
@@ -286,24 +337,30 @@
             return pnl;
         }
 
-        // 更新置灰状态（核心修改点）
+        #endregion
+
+        #region 3. 状态更新与逻辑判定
+
+        /// <summary>
+        /// 更新置灰状态。
+        /// 逻辑：先重置所有选项为原始颜色。如果已经填入了完整比分，对于用户【选中但未猜中】的选项进行置灰操作。
+        /// </summary>
         public void UpdateOddsGreyedOutState()
         {
-            // 1. 先重置所有选项为初始底色（选中的红，未选的白）
+            // 1. 恢复基础颜色（选中的红底，未选的白底）
             ResetAllPanelColors();
 
-            // 2. 如果比分没填全，直接返回
+            // 2. 比分未填全，不需要置灰
             if (MatchData.HomeScore == null || MatchData.AwayScore == null) return;
 
             int home = MatchData.HomeScore.Value;
             int away = MatchData.AwayScore.Value;
-            int goal = 0;
-            int.TryParse(MatchData.GoalLine, out goal);
+            int goal = ParseGoalLine(MatchData.GoalLine);
 
             string hadResult = home > away ? "h" : (home == away ? "d" : "a");
             string hhadResult = (home + goal) > away ? "h" : ((home + goal) == away ? "d" : "a");
 
-            // 3. 只有选中的，并且猜错的，才置灰
+            // 3. 对猜错的、且已经选中的选项进行置灰
             ApplyGreyIfWrong(_pnlHadWin, "h", MatchData.SelectedHad, hadResult);
             ApplyGreyIfWrong(_pnlHadDraw, "d", MatchData.SelectedHad, hadResult);
             ApplyGreyIfWrong(_pnlHadLose, "a", MatchData.SelectedHad, hadResult);
@@ -313,6 +370,9 @@
             ApplyGreyIfWrong(_pnlHhadLose, "a", MatchData.SelectedHhad, hhadResult);
         }
 
+        /// <summary>
+        /// 重置所有赔率方块的颜色到初始状态
+        /// </summary>
         private void ResetAllPanelColors()
         {
             SetPanelColor(_pnlHadWin, "h", false);
@@ -323,23 +383,28 @@
             SetPanelColor(_pnlHhadLose, "a", true);
         }
 
+        /// <summary>
+        /// 如果选中了且没有猜中，将选项置灰
+        /// </summary>
         private void ApplyGreyIfWrong(Panel pnl, string code, List<string> selectedList, string actualResult)
         {
             bool isSelected = selectedList != null && selectedList.Contains(code);
-            // 如果选中了，且没中，置灰
             if (isSelected && code != actualResult)
             {
+                // 取得内部的标题Label和赔率Label
                 var lblTitle = (Label)pnl.Controls[0].Controls[0];
                 var lblOdds = (Label)pnl.Controls[0].Controls[1];
 
-                // 【修改点】加深背景颜色
+                // 置灰背景与文字
                 pnl.BackColor = Color.FromArgb(200, 200, 200);
-                // 【修改点】加深文字颜色（深灰）
                 lblTitle.ForeColor = Color.DimGray;
                 lblOdds.ForeColor = Color.DimGray;
             }
         }
 
+        /// <summary>
+        /// 根据选中状态，设置单个面板的背景与文字颜色
+        /// </summary>
         private void SetPanelColor(Panel pnl, string code, bool isHhad)
         {
             var lblTitle = (Label)pnl.Controls[0].Controls[0];
@@ -350,77 +415,107 @@
             pnl.BackColor = isSelected ? ColorTranslator.FromHtml("#DC143C") : Color.White;
             lblTitle.ForeColor = isSelected ? Color.White : Color.Black;
             lblOdds.ForeColor = isSelected ? Color.White : Color.Black;
-            lblTitle.Font = new Font(lblTitle.Font, isSelected ? FontStyle.Bold : FontStyle.Regular);
-            lblOdds.Font = new Font(lblOdds.Font, isSelected ? FontStyle.Bold : FontStyle.Regular);
+
+            // 使用缓存的字体，避免高频 GC
+            lblTitle.Font = isSelected ? _textFontBold : _textFont;
+            lblOdds.Font = isSelected ? _oddsFontBold : _oddsFont;
         }
 
+        /// <summary>
+        /// 安全解析让球数（兼容带加号、带小数点的负数情况，例如 "-2.0", "+1"）
+        /// </summary>
+        private int ParseGoalLine(string goalLine)
+        {
+            if (string.IsNullOrWhiteSpace(goalLine) || goalLine == "-" || goalLine == "0") return 0;
+            string gStr = goalLine.Replace("+", "").Trim();
+            if (int.TryParse(gStr, out int g)) return g;
+            if (decimal.TryParse(gStr, out decimal gd)) return (int)gd;
+            return 0;
+        }
+
+        #endregion
+
+        #region 4. 数据绑定与布局重排
+
+        /// <summary>
+        /// 重新排列顶部“球队信息”的行。
+        /// 以中间的 VS 或 比分为绝对中心轴，两边球队信息分别向外延展。
+        /// </summary>
         private void ArrangeTeams(Panel pnlTeams)
         {
             if (pnlTeams.Controls.Count < 9) return;
-            Label lblHomeRank = (Label)pnlTeams.Controls["lblHomeRank"];
-            Label lblHomeTeam = (Label)pnlTeams.Controls["lblHomeTeam"];
-            Label lblVs = (Label)pnlTeams.Controls["lblVs"];
-            Label lblScoreDisplay = (Label)pnlTeams.Controls["lblScoreDisplay"];
-            TextBox txtHomeScore = (TextBox)pnlTeams.Controls["txtHomeScore"];
-            Label lblColon = (Label)pnlTeams.Controls["lblColon"];
-            TextBox txtAwayScore = (TextBox)pnlTeams.Controls["txtAwayScore"];
-            Label lblAwayTeam = (Label)pnlTeams.Controls["lblAwayTeam"];
-            Label lblAwayRank = (Label)pnlTeams.Controls["lblAwayRank"];
 
             bool hasScore = MatchData.HomeScore != null && MatchData.AwayScore != null;
-            txtHomeScore.Visible = _isScoreEditable;
-            txtAwayScore.Visible = _isScoreEditable;
-            lblColon.Visible = _isScoreEditable;
-            lblScoreDisplay.Visible = !_isScoreEditable && hasScore;
-            lblVs.Visible = !_isScoreEditable && !hasScore;
+
+            // 决定显示哪些元素
+            _txtHomeScore.Visible = _isScoreEditable;
+            _txtAwayScore.Visible = _isScoreEditable;
+            _lblColon.Visible = _isScoreEditable;
+            _lblScoreDisplay.Visible = !_isScoreEditable && hasScore;
+            _lblVs.Visible = !_isScoreEditable && !hasScore;
 
             if (hasScore && !_isScoreEditable)
-                lblScoreDisplay.Text = $"{MatchData.HomeScore} : {MatchData.AwayScore}";
+                _lblScoreDisplay.Text = $"{MatchData.HomeScore} : {MatchData.AwayScore}";
 
-            int totalWidth = lblHomeRank.Width + lblHomeTeam.Width + lblAwayTeam.Width + lblAwayRank.Width;
-
-            if (lblVs.Visible) totalWidth += lblVs.Width;
-            if (lblScoreDisplay.Visible) totalWidth += lblScoreDisplay.Width;
-            if (txtHomeScore.Visible) totalWidth += txtHomeScore.Width + lblColon.Width + txtAwayScore.Width;
-
-            int startX = (pnlTeams.Width - totalWidth) / 2;
-            if (startX < 0) startX = 0;
+            // 【核心修复】将中心点整体向左偏移 40 像素，使其与下方的赔率表格完美居中对齐
+            int centerX = (pnlTeams.Width / 2) - 40;
             int centerY = pnlTeams.Height / 2;
 
-            lblHomeRank.Location = new Point(startX, centerY - lblHomeRank.Height / 2 + 3);
-            startX += lblHomeRank.Width;
-            lblHomeTeam.Location = new Point(startX, centerY - lblHomeTeam.Height / 2 + 3);
-            startX += lblHomeTeam.Width;
+            // 定义中间元素的左边界和右边界
+            int midLeft = centerX;
+            int midRight = centerX;
 
-            if (lblVs.Visible)
+            // ================= 1. 计算并放置中间元素 =================
+            if (_txtHomeScore.Visible)
             {
-                lblVs.Location = new Point(startX, centerY - lblVs.Height / 2 + 3);
-                startX += lblVs.Width;
+                // 如果是输入模式，中间是 输入框 + 冒号 + 输入框
+                int inputGroupWidth = _txtHomeScore.Width + _lblColon.Width + _txtAwayScore.Width;
+                int groupStartX = centerX - inputGroupWidth / 2;
+
+                _txtHomeScore.Location = new Point(groupStartX, centerY - _txtHomeScore.Height / 2);
+                _lblColon.Location = new Point(groupStartX + _txtHomeScore.Width, centerY - _lblColon.Height / 2 + 3);
+                _txtAwayScore.Location = new Point(groupStartX + _txtHomeScore.Width + _lblColon.Width, centerY - _txtAwayScore.Height / 2);
+
+                midLeft = groupStartX;
+                midRight = groupStartX + inputGroupWidth;
             }
-            if (lblScoreDisplay.Visible)
+            else if (_lblScoreDisplay.Visible)
             {
-                lblScoreDisplay.Location = new Point(startX, centerY - lblScoreDisplay.Height / 2 + 3);
-                startX += lblScoreDisplay.Width;
+                // 如果是已出比分的显示模式
+                _lblScoreDisplay.Location = new Point(centerX - _lblScoreDisplay.Width / 2, centerY - _lblScoreDisplay.Height / 2 + 3);
+                midLeft = _lblScoreDisplay.Left;
+                midRight = _lblScoreDisplay.Right;
             }
-            if (txtHomeScore.Visible)
+            else
             {
-                txtHomeScore.Location = new Point(startX, centerY - txtHomeScore.Height / 2);
-                startX += txtHomeScore.Width;
-                lblColon.Location = new Point(startX, centerY - lblColon.Height / 2 + 3);
-                startX += lblColon.Width;
-                txtAwayScore.Location = new Point(startX, centerY - txtAwayScore.Height / 2);
-                startX += txtAwayScore.Width;
+                // 如果没有比分，显示 VS
+                _lblVs.Location = new Point(centerX - _lblVs.Width / 2, centerY - _lblVs.Height / 2 + 3);
+                midLeft = _lblVs.Left;
+                midRight = _lblVs.Right;
             }
 
-            lblAwayTeam.Location = new Point(startX, centerY - lblAwayTeam.Height / 2 + 3);
-            startX += lblAwayTeam.Width;
-            lblAwayRank.Location = new Point(startX, centerY - lblAwayRank.Height / 2 + 3);
+            // ================= 2. 排布左侧（主队信息，靠右对齐） =================
+            int spacing = 5; // 球队名称与中间 VS 的间距
+
+            // 主队名称紧贴着中心左边界
+            _lblHomeTeam.Location = new Point(midLeft - _lblHomeTeam.Width - spacing, centerY - _lblHomeTeam.Height / 2 + 3);
+            // 主队排名紧贴着主队名称
+            _lblHomeRank.Location = new Point(_lblHomeTeam.Left - _lblHomeRank.Width - 2, centerY - _lblHomeRank.Height / 2 + 3);
+
+            // ================= 3. 排布右侧（客队信息，靠左对齐） =================
+            // 客队名称紧贴着中心右边界
+            _lblAwayTeam.Location = new Point(midRight + spacing, centerY - _lblAwayTeam.Height / 2 + 3);
+            // 客队排名紧贴着客队名称
+            _lblAwayRank.Location = new Point(_lblAwayTeam.Right + 2, centerY - _lblAwayRank.Height / 2 + 3);
         }
 
+        /// <summary>
+        /// 初始化绑定数据（由构造函数调用）
+        /// </summary>
         private void BindData()
         {
-            this.Controls.Find("lblMatchNum", true)[0].Text = MatchData.MatchNum;
-            this.Controls.Find("lblLeague", true)[0].Text = MatchData.LeagueAbbName;
+            _lblMatchNum.Text = MatchData.MatchNum;
+            _lblLeague.Text = MatchData.LeagueAbbName;
 
             var timeStr = MatchData.MatchTime;
             if (DateTime.TryParse(timeStr, out var time)) timeStr = time.ToString("HH:mm");
@@ -429,24 +524,26 @@
                 var parts = timeStr?.Split(':');
                 if (parts != null && parts.Length >= 2) timeStr = $"{parts[0]}:{parts[1]}";
             }
-            this.Controls.Find("lblTime", true)[0].Text = timeStr;
+            _lblTime.Text = timeStr;
 
-            var pnlTeams = (Panel)this.Controls.Find("pnlTeams", true)[0];
-            ((Label)pnlTeams.Controls["lblHomeRank"]).Text = MatchData.HomeRank;
-            ((Label)pnlTeams.Controls["lblHomeTeam"]).Text = MatchData.HomeTeamAbbName;
-            ((Label)pnlTeams.Controls["lblAwayTeam"]).Text = MatchData.AwayTeamAbbName;
-            ((Label)pnlTeams.Controls["lblAwayRank"]).Text = MatchData.AwayRank;
+            _lblHomeRank.Text = MatchData.HomeRank;
+            _lblHomeTeam.Text = MatchData.HomeTeamAbbName;
+            _lblAwayTeam.Text = MatchData.AwayTeamAbbName;
+            _lblAwayRank.Text = MatchData.AwayRank;
 
+            // 初始化比分输入框的值
             _isUpdatingUI = true;
-            if (MatchData.HomeScore != null) pnlTeams.Controls["txtHomeScore"].Text = MatchData.HomeScore.ToString();
-            if (MatchData.AwayScore != null) pnlTeams.Controls["txtAwayScore"].Text = MatchData.AwayScore.ToString();
+            if (MatchData.HomeScore != null) _txtHomeScore.Text = MatchData.HomeScore.ToString();
+            if (MatchData.AwayScore != null) _txtAwayScore.Text = MatchData.AwayScore.ToString();
             _isUpdatingUI = false;
 
-            ArrangeTeams(pnlTeams);
+            ArrangeTeams(_pnlTeams);
 
-            var lblLeague = (Label)this.Controls.Find("lblLeague", true)[0];
-            lblLeague.BackColor = ColorTranslator.FromHtml("#" + MatchData.BackColor);
+            // 联赛背景颜色
+            try { _lblLeague.BackColor = ColorTranslator.FromHtml("#" + MatchData.BackColor); }
+            catch { _lblLeague.BackColor = Color.Maroon; }
 
+            // 绑定赔率数据
             BindOptionData("lblHadWin", "h", false, MatchData.HadWin);
             BindOptionData("lblHadDraw", "d", false, MatchData.HadDraw);
             BindOptionData("lblHadLose", "a", false, MatchData.HadLose);
@@ -458,15 +555,34 @@
             UpdateOddsGreyedOutState();
         }
 
+        /// <summary>
+        /// 设置单个赔率 Label 的文本并触发颜色刷新
+        /// </summary>
         private void BindOptionData(string lblName, string optionCode, bool isHhad, string oddsValue)
         {
-            var lblOdds = (Label)this.Controls.Find(lblName, true)[0];
-            lblOdds.Text = string.IsNullOrEmpty(oddsValue) ? "-" : oddsValue;
-            var pnl = (Panel)lblOdds.Parent.Parent;
-            SetPanelColor(pnl, optionCode, isHhad);
+            // 通过缓存好的 Panel 反向获取 Label，避免 this.Controls.Find
+            Panel pnl = null;
+            if (lblName == "lblHadWin") pnl = _pnlHadWin;
+            else if (lblName == "lblHadDraw") pnl = _pnlHadDraw;
+            else if (lblName == "lblHadLose") pnl = _pnlHadLose;
+            else if (lblName == "lblHhadWin") pnl = _pnlHhadWin;
+            else if (lblName == "lblHhadDraw") pnl = _pnlHhadDraw;
+            else if (lblName == "lblHhadLose") pnl = _pnlHhadLose;
+
+            if (pnl != null)
+            {
+                var lblOdds = (Label)pnl.Controls[0].Controls[1];
+                lblOdds.Text = string.IsNullOrEmpty(oddsValue) ? "-" : oddsValue;
+                SetPanelColor(pnl, optionCode, isHhad);
+            }
         }
+
+        #endregion
     }
 
+    /// <summary>
+    /// 原生圆角按钮
+    /// </summary>
     public class RoundedButton : Button
     {
         public int CornerRadius = 6;
