@@ -23,6 +23,7 @@ namespace SporteryForFun
         private Button btnPassType;
         private Label lblBadge;
         private Button btnMultiplier;
+        private Button btnSave;
         private Panel pnlMaxBonus;
         private Label lblMaxBonusTitle;
         private Label lblMaxBonusValue;
@@ -72,11 +73,15 @@ namespace SporteryForFun
             toolStrip = new ToolStrip { Dock = DockStyle.Top };
             ToolStripButton btnMatches = new ToolStripButton("竞彩场次");
             ToolStripButton btnStats = new ToolStripButton("预测统计");
+            ToolStripButton btnHistory = new ToolStripButton("选号记录");
             btnMatches.Click += async (s, e) => await FetchMatchesAsync();
             btnStats.Click += (s, e) => MessageBox.Show("跳转到预测统计");
+            btnHistory.Click += (s, e) => MessageBox.Show("跳转到选号记录");
             toolStrip.Items.Add(btnMatches);
             toolStrip.Items.Add(new ToolStripSeparator());
             toolStrip.Items.Add(btnStats);
+            toolStrip.Items.Add(new ToolStripSeparator());
+            toolStrip.Items.Add(btnHistory);
             this.Controls.Add(toolStrip);
 
             splitContainer = new SplitContainer
@@ -184,7 +189,15 @@ namespace SporteryForFun
             bottomPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Visible = false };
             bottomPanel.Paint += (s, e) => e.Graphics.DrawLine(new Pen(Color.LightGray, 1), 0, 0, bottomPanel.Width, 0);
 
-            btnPassType = new Button { Text = "单关", Location = new Point(10, 12), Size = new Size(80, 40), FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 11F, FontStyle.Bold) };
+            btnPassType = new Button
+            {
+                Text = "单关",
+                Location = new Point(10, 12),
+                Size = new Size(80, 40),
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("微软雅黑", 11F, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
             btnPassType.FlatAppearance.BorderColor = Color.LightGray;
             btnPassType.Click += BtnPassType_Click;
 
@@ -210,7 +223,15 @@ namespace SporteryForFun
                 }
             };
 
-            btnMultiplier = new Button { Text = "1 倍", Location = new Point(115, 12), Size = new Size(80, 40), FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 11F, FontStyle.Bold) };
+            btnMultiplier = new Button
+            {
+                Text = "1 倍",
+                Location = new Point(115, 12),
+                Size = new Size(80, 40),
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("微软雅黑", 11F, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
             btnMultiplier.FlatAppearance.BorderColor = Color.LightGray;
             btnMultiplier.Click += BtnMultiplier_Click;
 
@@ -226,8 +247,29 @@ namespace SporteryForFun
             pnlAmount.Controls.Add(lblAmountValue);
             pnlAmount.Controls.Add(lblAmountTitle);
 
-            chkOnlySelected = new CheckBox { Text = "只看已选", Location = new Point(445, 22), AutoSize = true, Font = new Font("微软雅黑", 11F) };
+            chkOnlySelected = new CheckBox
+            {
+                Text = "只看已选",
+                Location = new Point(445, 22),
+                AutoSize = true,
+                Font = new Font("微软雅黑", 11F),
+                Cursor = Cursors.Hand
+            };
             chkOnlySelected.CheckedChanged += ChkOnlySelected_CheckedChanged;
+
+            btnSave = new Button
+            {
+                Text = "保存",
+                Location = new Point(610, 12),
+                Size = new Size(100, 40),
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("微软雅黑", 12F, FontStyle.Bold),
+                BackColor = Color.Blue,
+                ForeColor = Color.White,
+                Cursor = Cursors.Hand
+            };
+            btnSave.FlatAppearance.BorderColor = Color.LightGray;
+            btnSave.Click += BtnSave_Click;
 
             lblHint = new Label
             {
@@ -241,7 +283,7 @@ namespace SporteryForFun
                 Visible = false
             };
 
-            bottomPanel.Controls.AddRange(new Control[] { btnPassType, btnMultiplier, pnlMaxBonus, pnlAmount, chkOnlySelected, lblHint, lblBadge });
+            bottomPanel.Controls.AddRange(new Control[] { btnPassType, btnMultiplier, pnlMaxBonus, pnlAmount, chkOnlySelected, lblHint, lblBadge, btnSave });
             lblBadge.BringToFront();
         }
 
@@ -253,7 +295,8 @@ namespace SporteryForFun
             Panel topBar = new Panel { Dock = DockStyle.Top, Height = 45, BackColor = Color.FromArgb(245, 245, 245) };
             Button btnBack = new Button { Text = "← 返回 AI 分析", Dock = DockStyle.Left, Width = 120, FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 10F), Cursor = Cursors.Hand };
             btnBack.FlatAppearance.BorderSize = 0;
-            btnBack.Click += (s, e) => {
+            btnBack.Click += (s, e) =>
+            {
                 infoPanel.Visible = false;
                 webView.Visible = true;
                 aiTabStrip.Visible = true;
@@ -328,6 +371,11 @@ namespace SporteryForFun
                     UpdateBottomPanel();
                 }
             }
+        }
+
+        private void BtnSave_Click(object sender, EventArgs e)
+        {
+
         }
 
         private void ChkOnlySelected_CheckedChanged(object sender, EventArgs e)
@@ -438,17 +486,17 @@ namespace SporteryForFun
             int N = selectedMatches.Count;
             if (N == 0) return;
 
-            var oddsList = new List<List<double>>();
+            var oddsList = new List<List<decimal>>();
             foreach (var match in selectedMatches)
             {
-                var odds = new List<double>();
+                var odds = new List<decimal>();
                 foreach (var h in match.MatchData.SelectedHad)
                 {
-                    if (double.TryParse(match.MatchData.GetHadOdds(h), out double o)) odds.Add(o);
+                    if (decimal.TryParse(match.MatchData.GetHadOdds(h), out decimal o)) odds.Add(o);
                 }
                 foreach (var h in match.MatchData.SelectedHhad)
                 {
-                    if (double.TryParse(match.MatchData.GetHhadOdds(h), out double o)) odds.Add(o);
+                    if (decimal.TryParse(match.MatchData.GetHhadOdds(h), out decimal o)) odds.Add(o);
                 }
                 if (odds.Count > 0) oddsList.Add(odds);
             }
@@ -456,7 +504,7 @@ namespace SporteryForFun
             if (oddsList.Count == 0) return;
 
             int betCount = 0;
-            double maxBonus = 0;
+            decimal maxBonus = 0m;
 
             if (_currentPassType == "单关")
             {
@@ -469,45 +517,14 @@ namespace SporteryForFun
             else
             {
                 int M = int.Parse(_currentPassType.Replace("串1", ""));
-                var combinations = GetCombinations(oddsList, M);
-
-                foreach (var combo in combinations)
-                {
-                    double comboMax = 1;
-                    int comboBets = 1;
-                    foreach (var odds in combo)
-                    {
-                        comboMax *= odds.Max();
-                        comboBets *= odds.Count;
-                    }
-
-                    betCount += comboBets;
-                    maxBonus += comboMax * comboBets * 2;
-                }
+                betCount = GenerateAllBets(oddsList, M).Count;
+                maxBonus = CalculateTheoreticalMaxPrize(oddsList, M, _currentMultiplier);
             }
 
-            double finalAmount = betCount * 2 * _currentMultiplier;
-            double finalMaxBonus = maxBonus * _currentMultiplier;
+            decimal finalAmount = betCount * 2 * _currentMultiplier;
 
-            lblMaxBonusValue.Text = $"{finalMaxBonus:F2} 元";
+            lblMaxBonusValue.Text = $"{maxBonus:F2} 元";
             lblAmountValue.Text = $"{finalAmount:F2} 元";
-        }
-
-        private List<List<List<double>>> GetCombinations(List<List<double>> list, int k)
-        {
-            var result = new List<List<List<double>>>();
-            void Combine(int start, List<List<double>> current)
-            {
-                if (current.Count == k) { result.Add(new List<List<double>>(current)); return; }
-                for (int i = start; i < list.Count; i++)
-                {
-                    current.Add(list[i]);
-                    Combine(i + 1, current);
-                    current.RemoveAt(current.Count - 1);
-                }
-            }
-            Combine(0, new List<List<double>>());
-            return result;
         }
 
         private ToolStripButton CreateAITabButton(string text, AIPlatform platform)
@@ -1060,6 +1077,183 @@ namespace SporteryForFun
             if (!DateTime.TryParse(dateStr, out var date)) return dateStr;
             string[] weekDays = { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
             return $"{date.Month}月{date.Day}日{weekDays[(int)date.DayOfWeek]}";
+        }
+
+        /// <summary>
+        /// 计算理论最高奖金（修正版）
+        /// 逻辑：同一场比赛只能出一个结果，因此每场只取用户选择的最高赔率进行计算。
+        /// </summary>
+        /// <param name="selectedOdds">每场比赛用户选择的赔率列表。
+        /// 例如: [[8.0, 12.0], [3.5]] 表示第一场选了两个比分，第二场选了一个</param>
+        /// <param name="passTypeN">串关长度 N。例如 4串1 传 4, 5串3 传 3</param>
+        /// <param name="multiplier">投注倍数</param>
+        /// <returns>理论最高总奖金</returns>
+        public static decimal CalculateTheoreticalMaxPrize(List<List<decimal>> selectedOdds, int passTypeN, int multiplier)
+        {
+            int totalMatches = selectedOdds.Count;
+            if (totalMatches < passTypeN)
+            {
+                throw new ArgumentException($"选定场次({totalMatches})不能小于串关长度({passTypeN})");
+            }
+
+            // 【关键修正步骤】
+            // 因为同一场比赛不可能同时中两个选项，所以在计算“最高可能奖金”时，
+            // 每场比赛我们只关心那个能带来最高收益的选项。
+            // 我们将每场的赔率列表简化为单个最大值。
+            List<decimal> maxOddsPerMatch = new List<decimal>();
+            foreach (var oddsList in selectedOdds)
+            {
+                if (oddsList == null || oddsList.Count == 0)
+                {
+                    throw new ArgumentException("每场比赛至少需要选择一个选项");
+                }
+                // 取出该场比赛所选选项中的最大赔率
+                decimal maxOdd = oddsList.Max();
+                maxOddsPerMatch.Add(maxOdd);
+            }
+
+            // 现在问题简化为：从 M 个最大赔率中，任选 N 个进行串联
+            // 注意：如果是 M串1 (N=M)，则只有一种组合，即所有最大赔率相乘。
+            // 如果是 M串N (N<M)，则需要计算 C(M, N) 种组合的奖金总和。
+
+            var matchIndices = Enumerable.Range(0, totalMatches).ToList();
+            var matchCombinations = GetCombinations(matchIndices, passTypeN);
+
+            decimal totalMaxPrize = 0;
+
+            foreach (var matchIndexCombo in matchCombinations)
+            {
+                // 获取这 N 场比赛对应的【最大赔率】
+                var currentMaxOdds = matchIndexCombo.Select(idx => maxOddsPerMatch[idx]).ToList();
+
+                // 计算这一注（由N个最高赔率组成）的奖金
+                // 注意：这里不需要笛卡尔积了，因为每场已经只取了一个最大值
+                totalMaxPrize += CalculateSingleBetPrize(currentMaxOdds);
+            }
+
+            return totalMaxPrize * multiplier;
+        }
+
+        /// <summary>
+        /// 计算单注奖金
+        /// </summary>
+        public static decimal CalculateSingleBetPrize(List<decimal> oddsInBet)
+        {
+            if (oddsInBet == null || oddsInBet.Count == 0) return 0;
+
+            decimal product = 1.0m;
+            foreach (var odd in oddsInBet)
+            {
+                product *= odd;
+            }
+
+            return RoundPrize(BASE_STAKE * product);
+        }
+
+        private const decimal BASE_STAKE = 2.0m;
+
+        /// <summary>
+        /// 竞彩官方奖金舍入规则：保留两位小数，四舍六入五成双
+        /// </summary>
+        public static decimal RoundPrize(decimal value)
+        {
+            decimal shifted = value * 1000;
+            long intPart = (long)Math.Floor(shifted);
+            int thirdDigit = (int)(intPart % 10);
+            decimal truncated = Math.Floor(value * 100) / 100;
+
+            if (thirdDigit < 5) return truncated;
+            if (thirdDigit > 5) return truncated + 0.01m;
+
+            // 第三位是5，看第二位奇偶
+            int secondDigit = (int)(Math.Floor(value * 100) % 10);
+            return (secondDigit % 2 == 0) ? truncated : truncated + 0.01m;
+        }
+
+        /// <summary>
+        /// 递归获取组合 C(n, k)
+        /// </summary>
+        private static List<List<T>> GetCombinations<T>(List<T> list, int length)
+        {
+            var result = new List<List<T>>();
+            if (length == 0)
+            {
+                result.Add(new List<T>());
+                return result;
+            }
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                var remaining = list.Skip(i + 1).ToList();
+                var subCombinations = GetCombinations(remaining, length - 1);
+
+                foreach (var sub in subCombinations)
+                {
+                    var newCombo = new List<T> { list[i] };
+                    newCombo.AddRange(sub);
+                    result.Add(newCombo);
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// 2. 获取赔率的笛卡尔积 (处理每场多选的情况)
+        /// 输入: [[1.8, 3.2], [2.0], [1.95]]
+        /// 输出: [[1.8, 2.0, 1.95], [3.2, 2.0, 1.95]]
+        /// </summary>
+        private static List<List<decimal>> GetCartesianProduct(List<List<decimal>> lists)
+        {
+            if (lists == null || lists.Count == 0)
+                return new List<List<decimal>> { new List<decimal>() };
+
+            // 取第一个列表
+            var firstList = lists[0];
+            // 递归处理剩余列表
+            var remainingLists = lists.Skip(1).ToList();
+            var remainingProducts = GetCartesianProduct(remainingLists);
+
+            var result = new List<List<decimal>>();
+
+            // 将第一个列表的每个元素与剩余列表的组合进行拼接
+            foreach (var item in firstList)
+            {
+                foreach (var subList in remainingProducts)
+                {
+                    var newCombination = new List<decimal> { item };
+                    newCombination.AddRange(subList);
+                    result.Add(newCombination);
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// 主方法：生成所有最终注单
+        /// </summary>
+        /// <param name="matches">每场比赛的赔率列表</param>
+        /// <param name="passType">串关类型，如4串1传4，4串2传2</param>
+        private static List<List<decimal>> GenerateAllBets(List<List<decimal>> matches, int passType)
+        {
+            var allBets = new List<List<decimal>>();
+
+            // 第一步：获取场次的索引组合 (例如 4串1 -> 选4个索引)
+            var matchIndices = Enumerable.Range(0, matches.Count).ToList();
+            var indexCombinations = GetCombinations(matchIndices, passType);
+
+            // 第二步：对每一组场次组合，计算其赔率的笛卡尔积
+            foreach (var indices in indexCombinations)
+            {
+                // 提取该组场次对应的赔率列表
+                var currentMatchOdds = indices.Select(idx => matches[idx]).ToList();
+
+                // 计算笛卡尔积，得到具体的注单
+                var betsForThisGroup = GetCartesianProduct(currentMatchOdds);
+
+                allBets.AddRange(betsForThisGroup);
+            }
+
+            return allBets;
         }
     }
 }
