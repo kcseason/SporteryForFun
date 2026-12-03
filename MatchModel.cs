@@ -1,7 +1,11 @@
-using System.Collections.Generic;
-
-public class MatchModel
+public class BasicModel 
 {
+    // 主键，新增时无需赋值
+    public long Id { get; set; }
+}
+public class MatchModel : BasicModel
+{
+    // 基本信息
     public string MatchId { get; set; }
     public string MatchNum { get; set; }
     public string LeagueAbbName { get; set; }
@@ -35,6 +39,10 @@ public class MatchModel
     public List<string> SelectedHad { get; set; } = new List<string>();
     public List<string> SelectedHhad { get; set; } = new List<string>();
 
+    // 比赛比分
+    public int? HomeScore { get; set; }
+    public int? AwayScore { get; set; }
+
     // 辅助方法：根据选项编码获取具体赔率
     public string GetHadOdds(string option)
     {
@@ -58,4 +66,24 @@ public class MatchModel
             _ => "-"
         };
     }
+}
+
+public class HistoryModel : BasicModel
+{
+    // MatchModel 对象，包含了比赛的详细信息
+    public List<MatchModel> matchModels { get; set; }
+    // 当前过关方式
+    public string CurrentPassType { get; set; }
+    // 当前倍数
+    public int CurrentMultiplier { get; set; }
+    // 购买花费金额
+    public decimal CostMoney { get; set; }
+    // 预期最大奖金
+    public decimal MaxBonus { get; set; }
+    // 最终获得奖金
+    public decimal FinalBonus { get; set; }
+    // 实际获得奖金(扣除花费)
+    public decimal ActualBonus { get; set; }
+    // 保存时间
+    public DateTime SavedTime { get; set; } = DateTime.Now;
 }
