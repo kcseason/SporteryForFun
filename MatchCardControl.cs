@@ -89,7 +89,7 @@
             this.BackColor = ColorTranslator.FromHtml("#EDEDED");
             this.BorderStyle = BorderStyle.None;
             this.Margin = new Padding(0, 0, 0, 10);
-            this.Cursor = IsReadOnly ? Cursors.Default : Cursors.Hand;
+            this.Cursor = Cursors.Default;
 
             // ---------- 1. 左侧：比赛编号、联赛、时间 ----------
             Panel leftPanel = new Panel { Dock = DockStyle.Left, Width = 80 };
@@ -250,10 +250,12 @@
             _lblHomeTeam = new Label { Name = "lblHomeTeam", AutoSize = true, Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent };
 
             _lblVs = new Label { Name = "lblVs", AutoSize = true, Text = " VS ", Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent };
-            _lblScoreDisplay = new Label { Name = "lblScoreDisplay", AutoSize = true, Text = "", Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Red, BackColor = Color.Transparent, Visible = false };
-            _txtHomeScore = new TextBox { Name = "txtHomeScore", Width = 35, Font = new Font("微软雅黑", 12F, FontStyle.Bold), TextAlign = HorizontalAlignment.Center, Visible = false, BorderStyle = BorderStyle.FixedSingle };
-            _lblColon = new Label { Name = "lblColon", AutoSize = true, Text = " : ", Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent, Visible = false };
-            _txtAwayScore = new TextBox { Name = "txtAwayScore", Width = 35, Font = new Font("微软雅黑", 12F, FontStyle.Bold), TextAlign = HorizontalAlignment.Center, Visible = false, BorderStyle = BorderStyle.FixedSingle };
+
+            // 【修改点】将比分显示、输入框、冒号的字体调整为 14F 并加粗
+            _lblScoreDisplay = new Label { Name = "lblScoreDisplay", AutoSize = true, Text = "", Font = new Font("微软雅黑", 14F, FontStyle.Bold), ForeColor = Color.Red, BackColor = Color.Transparent, Visible = false };
+            _txtHomeScore = new TextBox { Name = "txtHomeScore", Width = 42, Font = new Font("微软雅黑", 14F, FontStyle.Bold), TextAlign = HorizontalAlignment.Center, Visible = false, BorderStyle = BorderStyle.FixedSingle };
+            _lblColon = new Label { Name = "lblColon", AutoSize = true, Text = " : ", Font = new Font("微软雅黑", 14F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent, Visible = false };
+            _txtAwayScore = new TextBox { Name = "txtAwayScore", Width = 42, Font = new Font("微软雅黑", 14F, FontStyle.Bold), TextAlign = HorizontalAlignment.Center, Visible = false, BorderStyle = BorderStyle.FixedSingle };
 
             _lblAwayTeam = new Label { Name = "lblAwayTeam", AutoSize = true, Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent };
             _lblAwayRank = new Label { Name = "lblAwayRank", AutoSize = true, Font = new Font("微软雅黑", 9F), ForeColor = Color.Gray, BackColor = Color.Transparent };

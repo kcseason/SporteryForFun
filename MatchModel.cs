@@ -128,4 +128,15 @@ namespace SporteryForFun
         /// <summary> 保存时间 </summary>
         public DateTime SavedTime { get; set; } = DateTime.Now;
     }
+
+    /// <summary>
+    /// AI 提示词模板配置
+    /// </summary>
+    public class PromptConfigModel : BasicModel
+    {
+        /// <summary>
+        /// 模板文本
+        /// </summary>
+        public string TemplateText { get; set; } = "";
+    }
 }

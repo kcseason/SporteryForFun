@@ -19,34 +19,34 @@ namespace SporteryForFun
         // ------ 整体布局 ------
         private ToolStrip toolStrip;
         private SplitContainer splitContainer;
-        private TableLayoutPanel _leftLayout;     // 左侧：包含比赛列表和底部选号面板
-        private TableLayoutPanel _rightContainer; // 右侧：包含AI工具栏和内容面板
+        private TableLayoutPanel _leftLayout;
+        private TableLayoutPanel _rightContainer;
 
         // ------ 左侧：竞猜场次列表与底部面板 ------
-        private FlowLayoutPanel matchListPanel;   // 竞猜场次列表容器
-        private Panel bottomPanel;                // 底部选号统计面板
-        private Button btnPassType;               // 过关方式按钮
-        private Label lblBadge;                   // 选号场次数量徽章
-        private Button btnMultiplier;             // 倍数选择按钮
-        private Button btnSave;                   // 保存选号按钮
-        private Panel pnlMaxBonus;                // 最高奖金显示面板
+        private FlowLayoutPanel matchListPanel;
+        private Panel bottomPanel;
+        private Button btnPassType;
+        private Label lblBadge;
+        private Button btnMultiplier;
+        private Button btnSave;
+        private Panel pnlMaxBonus;
         private Label lblMaxBonusTitle, lblMaxBonusValue;
-        private Panel pnlAmount;                  // 花费金额显示面板
+        private Panel pnlAmount;
         private Label lblAmountTitle, lblAmountValue;
-        private CheckBox chkOnlySelected;         // “只看已选”复选框
-        private Label lblHint;                    // 底部提示语（当只选1场且不支持单关时显示）
+        private CheckBox chkOnlySelected;
+        private Label lblHint;
 
         // ------ 左侧：选号记录列表面板 ------
         private Panel recordsListPanel;
         private FlowLayoutPanel recordsListFlow;
-        private Panel _selectedRecordRow;         // 当前高亮选中的列表行
-        private ComboBox cmbRecordFilter;         // 状态筛选下拉框
-        private DateTimePicker dtpStartMonth;     // 筛选开始月份
-        private DateTimePicker dtpEndMonth;       // 筛选结束月份
-        private CheckBox chkShowStats;            // 是否显示统计栏复选框
-        private Panel statsPanel;                 // 统计栏容器
+        private Panel _selectedRecordRow;
+        private ComboBox cmbRecordFilter;
+        private DateTimePicker dtpStartMonth;
+        private DateTimePicker dtpEndMonth;
+        private CheckBox chkShowStats;
+        private Panel statsPanel;
 
-        // 统计栏的 4 个方块内部的标签
+        // 统计栏标签
         private Label lblStats1Title, lblStats1Value, lblStats1Sub;
         private Label lblStats2Title, lblStats2Value, lblStats2Sub;
         private Label lblStats3Title, lblStats3Value, lblStats3Sub;
@@ -55,28 +55,30 @@ namespace SporteryForFun
         // ------ 右侧：记录明细面板 ------
         private Panel recordDetailPanel;
         private Label lblRecordDetailTitle;
-        private Button btnEditRecord;             // 更新比分按钮
-        private Button btnSaveRecord;             // 保存修改按钮
-        private Button btnCancelRecord;           // 取消修改按钮
-        private Button btnDeleteRecord;           // 删除记录按钮
-        private Panel recordDetailSummaryPanel;   // 明细顶部的汇总信息（花费、中奖等）
-        private FlowLayoutPanel recordDetailCardsFlow; // 明细的卡片列表
-        private HistoryModel _currentDetailRecord;// 当前正在查看的记录对象
-        private bool _isEditingRecord = false;    // 是否处于“更新比分”的编辑模式
+        private Button btnEditRecord;
+        private Button btnSaveRecord;
+        private Button btnCancelRecord;
+        private Button btnDeleteRecord;
+        private Panel recordDetailSummaryPanel;
+        private FlowLayoutPanel recordDetailCardsFlow;
+        private HistoryModel _currentDetailRecord;
+        private bool _isEditingRecord = false;
 
         // ------ 右侧：AI 与 资讯面板 ------
-        private ToolStrip aiTabStrip;             // AI 平台切换工具栏
-        private Panel contentPanel;               // 用于装 WebView 和资讯面板的容器
-        private WebView2 webView;                 // 内嵌浏览器
-        private Panel infoPanel;                  // 资讯面板（阵容、战绩等）
+        private ToolStrip aiTabStrip;
+        private Panel contentPanel;
+        private WebView2 webView;
+        private Panel infoPanel;
         private Label lblInfoMatchTitle;
         private TabControl infoTabControl;
-        private string _pendingPrompt = null;     // 待注入的 AI 提示词（用于页面跳转完成后自动发送）
+        private DataGridView dgvStandings;         // 【新增】排名积分榜控件
+        private MatchModel _currentInfoMatch;      // 【新增】记录当前资讯所属的比赛
+        private string _pendingPrompt = null;
 
         // ------ 核心业务数据 ------
-        private List<MatchCardControl> _allCards = new List<MatchCardControl>(); // 左侧所有比赛卡片的引用
-        private string _currentPassType = "";     // 当前选择的过关方式（如：3串1、单关）
-        private int _currentMultiplier = 1;       // 当前倍数
+        private List<MatchCardControl> _allCards = new List<MatchCardControl>();
+        private string _currentPassType = "";
+        private int _currentMultiplier = 1;
 
         private enum AIPlatform { DeepSeek, Kimi, Doubao, Wenxin }
         private AIPlatform _currentPlatform = AIPlatform.DeepSeek;
@@ -87,9 +89,16 @@ namespace SporteryForFun
         private const string PoolCodes = "had,hhad,crs";
         private const string DbPath = "sqliteDb.db";
         private static readonly HttpClient _httpClient = new HttpClient();
-        // ================= 自动从球秘宝获取比分 =================
         private static readonly HttpClient _scoreHttpClient = new HttpClient();
-        private static readonly Dictionary<string, string> _dailyJsonCache = new Dictionary<string, string>(); // 缓存当天的 JSON，避免重复请求
+        private static readonly Dictionary<string, string> _dailyJsonCache = new Dictionary<string, string>();
+        // 【新增】缓存 联赛名称 -> 联赛ID，避免重复搜索
+        private static readonly Dictionary<string, int> _leagueIdCache = new Dictionary<string, int>();
+
+        // 【新增】复用字体对象，避免循环中 new Font 导致 GDI 句柄暴增引发卡顿
+        private readonly Font _boldFont = new Font("微软雅黑", 10F, FontStyle.Bold);
+
+        // 【新增】缓存 联赛名称 -> 积分榜数据，避免同联赛不同比赛重复发起网络请求
+        private static readonly Dictionary<string, List<QiuXiaoCeTeamStanding>> _standingsDataCache = new Dictionary<string, List<QiuXiaoCeTeamStanding>>();
         #endregion
 
         public MainForm()
@@ -98,11 +107,11 @@ namespace SporteryForFun
             this.Load += MainForm_Load;
         }
 
-        #region 2. UI 初始化 (初始化各种面板和容器)
+        #region 2. UI 初始化
 
         private void InitializeUI()
         {
-            this.Text = "竞彩数据分析系统 (AI自动分析版)";
+            this.Text = "竞彩数据分析系统 (AI分析版)";
             this.Size = new Size(1700, 1350);
             this.StartPosition = FormStartPosition.CenterScreen;
 
@@ -111,6 +120,7 @@ namespace SporteryForFun
             ToolStripButton btnMatches = new ToolStripButton("竞彩场次");
             ToolStripButton btnStats = new ToolStripButton("预测统计");
             ToolStripButton btnHistory = new ToolStripButton("选号记录");
+            ToolStripButton btnAITemplate = new ToolStripButton("AI模板");
 
             btnMatches.Click += async (s, e) =>
             {
@@ -121,12 +131,15 @@ namespace SporteryForFun
             };
             btnStats.Click += (s, e) => MessageBox.Show("跳转到预测统计");
             btnHistory.Click += (s, e) => ShowRecordsList();
+            btnAITemplate.Click += (s, e) => ShowAITemplateEditor();
 
             toolStrip.Items.Add(btnMatches);
             toolStrip.Items.Add(new ToolStripSeparator());
             toolStrip.Items.Add(btnStats);
             toolStrip.Items.Add(new ToolStripSeparator());
             toolStrip.Items.Add(btnHistory);
+            toolStrip.Items.Add(new ToolStripSeparator());
+            toolStrip.Items.Add(btnAITemplate);
             this.Controls.Add(toolStrip);
 
             // --- 左右分割容器 ---
@@ -137,7 +150,7 @@ namespace SporteryForFun
             // ================= 左侧布局 =================
             _leftLayout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1, Margin = new Padding(0), Padding = new Padding(0) };
             _leftLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            _leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 0F)); // 底部面板初始高度 0，不占位
+            _leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 0F));
 
             matchListPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.FromArgb(245, 245, 245), Padding = new Padding(10) };
             _leftLayout.Controls.Add(matchListPanel, 0, 0);
@@ -178,7 +191,7 @@ namespace SporteryForFun
                     SwitchAIPlatform(AIPlatform.DeepSeek);
                 }
             };
-            try { webView.EnsureCoreWebView2Async(null); } catch { /* 忽略 WebView 初始化潜在异常 */ }
+            try { webView.EnsureCoreWebView2Async(null); } catch { }
             contentPanel.Controls.Add(webView);
 
             InitializeInfoPanel();
@@ -191,10 +204,6 @@ namespace SporteryForFun
             splitContainer.Panel2.Controls.Add(_rightContainer);
         }
 
-        /// <summary>
-        /// 切换右侧显示的模块（AI分析、比赛资讯、选号明细）。
-        /// 同时动态调整右侧第一行（AI工具栏）的高度，实现明细/资讯模块顶部贴紧。
-        /// </summary>
         private void SwitchRightPanel(Control target)
         {
             webView.Visible = (target == webView);
@@ -204,12 +213,12 @@ namespace SporteryForFun
             if (target == webView)
             {
                 aiTabStrip.Visible = true;
-                if (_rightContainer != null) _rightContainer.RowStyles[0].Height = 40F; // 显示 AI 工具栏
+                if (_rightContainer != null) _rightContainer.RowStyles[0].Height = 40F;
             }
             else
             {
                 aiTabStrip.Visible = false;
-                if (_rightContainer != null) _rightContainer.RowStyles[0].Height = 0F;  // 隐藏 AI 工具栏，让下方面板顶到最上面
+                if (_rightContainer != null) _rightContainer.RowStyles[0].Height = 0F;
             }
 
             if (target == infoPanel || target == recordDetailPanel) target.BringToFront();
@@ -278,13 +287,80 @@ namespace SporteryForFun
             topBar.Controls.Add(btnBack);
 
             infoTabControl = new TabControl { Dock = DockStyle.Fill, Font = new Font("微软雅黑", 11F) };
+            // 【新增】监听 Tab 切换事件
+            infoTabControl.SelectedIndexChanged += async (s, e) =>
+            {
+                if (infoTabControl.SelectedTab.Text == "排名" && _currentInfoMatch != null)
+                {
+                    await LoadStandingsAsync(_currentInfoMatch);
+                }
+            };
+
             TabPage tabLineup = new TabPage("阵容") { BackColor = Color.White };
             TabPage tabStats = new TabPage("战绩") { BackColor = Color.White };
             TabPage tabRanking = new TabPage("排名") { BackColor = Color.White };
 
             tabLineup.Controls.Add(new Label { Text = "这里显示阵容数据...", AutoSize = true, Location = new Point(20, 20), ForeColor = Color.Gray });
             tabStats.Controls.Add(new Label { Text = "这里显示历史战绩数据...", AutoSize = true, Location = new Point(20, 20), ForeColor = Color.Gray });
-            tabRanking.Controls.Add(new Label { Text = "这里显示联赛排名数据...", AutoSize = true, Location = new Point(20, 20), ForeColor = Color.Gray });
+
+            // 【新增】初始化积分榜表格
+            dgvStandings = new DataGridView
+            {
+                Dock = DockStyle.Fill,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                ReadOnly = true,
+                RowHeadersVisible = false,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                BackgroundColor = Color.White,
+                BorderStyle = BorderStyle.None,
+                Font = new Font("微软雅黑", 10F),
+                MultiSelect = false,
+                ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
+                ColumnHeadersHeight = 35,
+                RowTemplate = { Height = 40 },
+                EnableHeadersVisualStyles = false
+            };
+
+            // 【新增修复】将表头选中状态的颜色设置得和背景色一样，伪装成没有选中效果
+            dgvStandings.ColumnHeadersDefaultCellStyle.SelectionBackColor = Color.FromArgb(245, 245, 245);
+            dgvStandings.ColumnHeadersDefaultCellStyle.Font = new Font("微软雅黑", 10F, FontStyle.Bold);
+            dgvStandings.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+
+            dgvStandings.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(245, 245, 245);
+            dgvStandings.ColumnHeadersDefaultCellStyle.Font = new Font("微软雅黑", 10F, FontStyle.Bold);
+            dgvStandings.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+
+            dgvStandings.Columns.Add("rank", "排名");
+            dgvStandings.Columns.Add("team_name", "球队");
+            dgvStandings.Columns.Add("matches_played", "赛");
+            dgvStandings.Columns.Add("wins", "胜");
+            dgvStandings.Columns.Add("draws", "平");
+            dgvStandings.Columns.Add("losses", "负");
+            dgvStandings.Columns.Add("goals_for", "进球");
+            dgvStandings.Columns.Add("goals_against", "失球");
+            dgvStandings.Columns.Add("goals_diff", "净胜球");
+            dgvStandings.Columns.Add("points", "积分");
+
+            dgvStandings.Columns["rank"].FillWeight = 8;
+            dgvStandings.Columns["team_name"].FillWeight = 30;
+            dgvStandings.Columns["matches_played"].FillWeight = 8;
+            dgvStandings.Columns["wins"].FillWeight = 8;
+            dgvStandings.Columns["draws"].FillWeight = 8;
+            dgvStandings.Columns["losses"].FillWeight = 8;
+            dgvStandings.Columns["goals_for"].FillWeight = 10;
+            dgvStandings.Columns["goals_against"].FillWeight = 10;
+            dgvStandings.Columns["goals_diff"].FillWeight = 10;
+            dgvStandings.Columns["points"].FillWeight = 10;
+
+            foreach (DataGridViewColumn col in dgvStandings.Columns)
+            {
+                col.DefaultCellStyle.Alignment = (col.Name == "team_name") ? DataGridViewContentAlignment.MiddleLeft : DataGridViewContentAlignment.MiddleCenter;
+                col.SortMode = DataGridViewColumnSortMode.NotSortable; // 【新增】禁用点击表头排序
+            }
+
+            tabRanking.Controls.Add(dgvStandings);
 
             infoTabControl.TabPages.Add(tabLineup);
             infoTabControl.TabPages.Add(tabStats);
@@ -306,11 +382,11 @@ namespace SporteryForFun
             cmbRecordFilter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("微软雅黑", 10F), Width = 100, Location = new Point(15, 5) };
             cmbRecordFilter.Items.AddRange(new string[] { "全部状态", "进行中", "已中奖", "未中奖" });
 
-            Label lblRangeTitle = new Label { Text = "范围", AutoSize = true, Location = new Point(130, 8), Font = new Font("微软雅黑", 10F), ForeColor = Color.Black };
+            Label lblRangeTitle = new Label { Text = "范围", AutoSize = true, Location = new Point(132, 8), Font = new Font("微软雅黑", 10F), ForeColor = Color.Black };
 
             dtpStartMonth = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy年MM月", ShowUpDown = true, Font = new Font("微软雅黑", 10F), Width = 110, Location = new Point(170, 5) };
-            Label lblTo = new Label { Text = "到", AutoSize = true, Location = new Point(285, 8), Font = new Font("微软雅黑", 10F), ForeColor = Color.Black };
-            dtpEndMonth = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy年MM月", ShowUpDown = true, Font = new Font("微软雅黑", 10F), Width = 110, Location = new Point(315, 5) };
+            Label lblTo = new Label { Text = "到", AutoSize = true, Location = new Point(282, 8), Font = new Font("微软雅黑", 10F), ForeColor = Color.Black };
+            dtpEndMonth = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy年MM月", ShowUpDown = true, Font = new Font("微软雅黑", 10F), Width = 110, Location = new Point(310, 5) };
 
             Button btnRefresh = new Button { Text = "刷新", FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 9F), Size = new Size(60, 26), Location = new Point(440, 6), Cursor = Cursors.Hand };
             btnRefresh.FlatAppearance.BorderColor = Color.LightGray;
@@ -397,7 +473,7 @@ namespace SporteryForFun
 
             lblRecordDetailTitle = new Label { Text = "选号记录明细", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("微软雅黑", 12F, FontStyle.Bold) };
 
-            btnEditRecord = new Button { Text = "更新比分", Dock = DockStyle.Right, Width = 100, FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 10F), ForeColor = Color.Black, BackColor = Color.Transparent, Cursor = Cursors.Hand };
+            btnEditRecord = new Button { Text = "修改", Dock = DockStyle.Right, Width = 70, FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 10F), ForeColor = Color.Black, BackColor = Color.Transparent, Cursor = Cursors.Hand };
             btnEditRecord.FlatAppearance.BorderColor = Color.LightGray;
             btnEditRecord.Click += BtnEditRecord_Click;
 
@@ -435,11 +511,132 @@ namespace SporteryForFun
             recordDetailPanel.Controls.Add(detailTopBar);
         }
 
+        /// <summary>
+        /// 异步加载联赛积分榜数据（优先从缓存读取）
+        /// </summary>
+        private async Task LoadStandingsAsync(MatchModel match)
+        {
+            if (dgvStandings.Tag?.ToString() == match.MatchId) return;
+
+            dgvStandings.Rows.Clear();
+            dgvStandings.Tag = match.MatchId;
+            lblInfoMatchTitle.Text = $"{match.HomeTeamName} VS {match.AwayTeamName} (正在加载积分榜...)";
+
+            try
+            {
+                string leagueName = match.LeagueAbbName;
+                if (string.IsNullOrEmpty(leagueName)) return;
+
+                List<QiuXiaoCeTeamStanding> standingsData;
+
+                // 优先从缓存中提取数据
+                if (_standingsDataCache.TryGetValue(leagueName, out var cachedData))
+                {
+                    standingsData = cachedData;
+                }
+                else
+                {
+                    // 缓存不存在，发起网络请求
+                    standingsData = await FetchStandingsDataFromApiAsync(leagueName);
+                    if (standingsData == null)
+                    {
+                        MessageBox.Show($"未在数据源找到联赛【{leagueName}】的积分榜数据。", "提示");
+                        return;
+                    }
+                    _standingsDataCache[leagueName] = standingsData; // 写入缓存
+                }
+
+                // ================= 渲染 UI =================
+                dgvStandings.SuspendLayout();
+
+                bool isMatchHomeTeam(string name) => IsTeamNameMatch(name, match.HomeTeamAbbName) || IsTeamNameMatch(name, match.HomeTeamName);
+                bool isMatchAwayTeam(string name) => IsTeamNameMatch(name, match.AwayTeamAbbName) || IsTeamNameMatch(name, match.AwayTeamName);
+
+                foreach (var team in standingsData)
+                {
+                    int rowIndex = dgvStandings.Rows.Add(
+                        team.rank, team.team_name, team.matches_played, team.wins, team.draws,
+                        team.losses, team.goals_for, team.goals_against, team.goals_diff, team.points
+                    );
+
+                    var rowStyle = dgvStandings.Rows[rowIndex].DefaultCellStyle;
+
+                    if (isMatchHomeTeam(team.team_name))
+                    {
+                        rowStyle.BackColor = Color.FromArgb(255, 235, 235);
+                        rowStyle.ForeColor = Color.Firebrick;
+                        rowStyle.Font = _boldFont;
+                    }
+                    else if (isMatchAwayTeam(team.team_name))
+                    {
+                        rowStyle.BackColor = Color.FromArgb(235, 245, 255);
+                        rowStyle.ForeColor = Color.RoyalBlue;
+                        rowStyle.Font = _boldFont;
+                    }
+                }
+
+                dgvStandings.ClearSelection();
+                dgvStandings.CurrentCell = null;
+                dgvStandings.ResumeLayout();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"加载积分榜异常: {ex.Message}", "错误");
+            }
+            finally
+            {
+                lblInfoMatchTitle.Text = $"{match.HomeTeamName} VS {match.AwayTeamName}";
+            }
+        }
+
+        /// <summary>
+        /// 【新增】改进的队名模糊匹配
+        /// </summary>
+        private bool IsTeamNameMatch(string apiTeamName, string userTeamName)
+        {
+            if (string.IsNullOrWhiteSpace(apiTeamName) || string.IsNullOrWhiteSpace(userTeamName)) return false;
+
+            apiTeamName = apiTeamName.Trim().Replace(" ", "").Replace("俱乐部", "").Replace("队", "");
+            userTeamName = userTeamName.Trim().Replace(" ", "");
+
+            if (apiTeamName.Equals(userTeamName, StringComparison.OrdinalIgnoreCase)) return true;
+            if (apiTeamName.Contains(userTeamName) || userTeamName.Contains(apiTeamName)) return true;
+
+            string shorter = userTeamName.Length <= apiTeamName.Length ? userTeamName : apiTeamName;
+            string longer = userTeamName.Length > apiTeamName.Length ? userTeamName : apiTeamName;
+
+            if (shorter.Length >= 2 && shorter.Length <= 4)
+            {
+                bool allCharsMatch = true;
+                foreach (char c in shorter)
+                {
+                    if (!longer.Contains(c)) { allCharsMatch = false; break; }
+                }
+                if (allCharsMatch) return true;
+            }
+            return false;
+        }
+
+
+        // 原有的 Card_OnInfoClicked 替换为以下代码，确保记录 _currentInfoMatch
         private void Card_OnInfoClicked(object sender, MatchModel match)
         {
+            _currentInfoMatch = match;
             SwitchRightPanel(infoPanel);
             lblInfoMatchTitle.Text = $"{match.HomeTeamName} VS {match.AwayTeamName}";
-            infoTabControl.SelectedIndex = 0;
+
+            // 【修改点】默认切换到“排名”页 (索引为 2)
+            if (infoTabControl.SelectedIndex == 2)
+            {
+                // 如果当前已经在排名页，由于点击了不同的比赛，需要强制刷新数据
+                dgvStandings.Tag = null; // 清空之前的比赛标识缓存
+                _ = LoadStandingsAsync(match); // 直接触发加载
+            }
+            else
+            {
+                // 如果当前在阵容或战绩页，切换到排名页（这会自动触发 SelectedIndexChanged 事件去加载数据）
+                infoTabControl.SelectedIndex = 2;
+            }
         }
 
         #endregion
@@ -1467,6 +1664,11 @@ namespace SporteryForFun
                 matchListPanel.Controls.Add(new Label { Text = "获取数据失败", AutoSize = true, Font = new Font("微软雅黑", 12F), Padding = new Padding(10) });
                 MessageBox.Show($"请求失败: {ex.Message}", "提示");
             }
+            finally
+            {
+                // 【新增】触发后台空闲预加载，不阻塞前端
+                _ = Task.Run(() => PreloadStandingsCacheAsync());
+            }
         }
 
         private List<MatchModel> ParseMatches(JsonElement element)
@@ -1546,12 +1748,230 @@ namespace SporteryForFun
 
         #region 8. AI 网页交互 (DeepSeek, 文心, 豆包, Kimi)
 
+        // 默认的 AI 提示词模板
+        private const string DefaultPromptTemplate = "请根据最新的数据分析一下北京时间{dateStr}的{LeagueAllName}比赛，{HomeTeamName}对战{AwayTeamName}。请分析一下双方球队球员总价、球队战力、可能的比赛走势，以及各个平台预测的可能比分。";
+
+        private void ShowAITemplateEditor()
+        {
+            using (var form = new Form())
+            {
+                form.Text = "编辑 AI 分析模板";
+                form.Size = new Size(700, 500);
+                form.StartPosition = FormStartPosition.CenterParent;
+                form.FormBorderStyle = FormBorderStyle.FixedDialog;
+                form.MaximizeBox = false;
+                form.MinimizeBox = false;
+                form.BackColor = Color.White;
+
+                // 顶部说明
+                Label lblTip = new Label
+                {
+                    Text = "提示：您可以在下方自由编辑提示词。为了确保数据能正确替换，请勿删除关键变量。可以使用底部的快捷功能插入变量。",
+                    Dock = DockStyle.Top,
+                    Height = 35,
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    Padding = new Padding(10, 0, 0, 0),
+                    ForeColor = Color.DimGray
+                };
+
+                // 中间多行文本框
+                TextBox txtTemplate = new TextBox
+                {
+                    Multiline = true,
+                    Dock = DockStyle.Fill,
+                    ScrollBars = ScrollBars.Vertical,
+                    Font = new Font("微软雅黑", 14F),
+                    Text = string.IsNullOrEmpty(GetPromptTemplate()?.TemplateText) ? DefaultPromptTemplate : GetPromptTemplate()?.TemplateText
+                };
+
+                // ================= 底部操作区 =================
+                Panel bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 60, BackColor = Color.FromArgb(245, 245, 245) };
+                bottomPanel.Paint += (s, e) => e.Graphics.DrawLine(new Pen(Color.LightGray), 0, 0, bottomPanel.Width, 0); // 顶部分割线
+
+                // 1. 左侧容器 (用于装下拉框和插入按钮)
+                FlowLayoutPanel leftPanel = new FlowLayoutPanel
+                {
+                    Dock = DockStyle.Left,
+                    Width = 320,
+                    Padding = new Padding(15, 15, 0, 0),
+                    FlowDirection = FlowDirection.LeftToRight,
+                    WrapContents = false
+                };
+
+                ComboBox cmbTags = new ComboBox
+                {
+                    DropDownStyle = ComboBoxStyle.DropDownList,
+                    Font = new Font("微软雅黑", 10F),
+                    Width = 180,
+                    Margin = new Padding(0, 0, 10, 0)
+                };
+                cmbTags.Items.AddRange(new object[] { "{dateStr}", "{LeagueAllName}", "{HomeTeamName}", "{AwayTeamName}" });
+                cmbTags.SelectedIndex = 0;
+
+                Button btnInsert = new Button
+                {
+                    Text = "插入",
+                    Size = new Size(90, 30),
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = Color.White,
+                    Font = new Font("微软雅黑", 10F),
+                    Cursor = Cursors.Hand,
+                    Margin = new Padding(0)
+                };
+                btnInsert.FlatAppearance.BorderColor = Color.LightGray;
+
+                // 插入逻辑
+                btnInsert.Click += (s, e) =>
+                {
+                    if (cmbTags.SelectedItem == null) return;
+                    string tag = cmbTags.SelectedItem.ToString();
+                    int start = txtTemplate.SelectionStart;
+                    txtTemplate.Text = txtTemplate.Text.Insert(start, tag);
+                    txtTemplate.SelectionStart = start + tag.Length;
+                    txtTemplate.Focus();
+                };
+
+                leftPanel.Controls.Add(cmbTags);
+                leftPanel.Controls.Add(btnInsert);
+
+                // 2. 右侧容器 (用于装保存和取消按钮)
+                FlowLayoutPanel rightPanel = new FlowLayoutPanel
+                {
+                    Dock = DockStyle.Right,
+                    Width = 230,
+                    Padding = new Padding(0, 15, 15, 0),
+                    FlowDirection = FlowDirection.RightToLeft, // 设置为从右向左排列
+                    WrapContents = false
+                };
+
+                Button btnSave = new Button
+                {
+                    Text = "保存",
+                    Size = new Size(90, 30),
+                    BackColor = Color.Blue,
+                    ForeColor = Color.White,
+                    Font = new Font("微软雅黑", 10F, FontStyle.Bold),
+                    FlatStyle = FlatStyle.Flat,
+                    Cursor = Cursors.Hand,
+                    Margin = new Padding(10, 0, 0, 0)
+                };
+                btnSave.FlatAppearance.BorderSize = 0;
+
+                Button btnCancel = new Button
+                {
+                    Text = "取消",
+                    Size = new Size(90, 30),
+                    FlatStyle = FlatStyle.Flat,
+                    Font = new Font("微软雅黑", 10F),
+                    Cursor = Cursors.Hand,
+                    Margin = new Padding(0)
+                };
+                btnCancel.FlatAppearance.BorderColor = Color.LightGray;
+                btnCancel.Click += (s, e) => { form.DialogResult = DialogResult.Cancel; form.Close(); };
+
+                // 保存校验逻辑
+                btnSave.Click += (s, e) =>
+                {
+                    string templateText = txtTemplate.Text;
+
+                    List<string> missingTags = new List<string>();
+                    if (!templateText.Contains("{dateStr}")) missingTags.Add("{dateStr}");
+                    if (!templateText.Contains("{LeagueAllName}")) missingTags.Add("{LeagueAllName}");
+                    if (!templateText.Contains("{HomeTeamName}")) missingTags.Add("{HomeTeamName}");
+                    if (!templateText.Contains("{AwayTeamName}")) missingTags.Add("{AwayTeamName}");
+
+                    if (missingTags.Count > 0)
+                    {
+                        string missingStr = string.Join("、", missingTags);
+                        MessageBox.Show($"模板中缺失了关键变量：{missingStr}\n\n请点击下方的按钮插入这些变量，否则程序将无法正确识别并替换比赛信息。",
+                            "保存失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+
+                    SavePromptTemplate(templateText);
+                    form.DialogResult = DialogResult.OK;
+                    form.Close();
+                };
+
+                // 注意：RightToLeft 模式下，先加入的控件会紧贴最右侧
+                rightPanel.Controls.Add(btnSave);   // 最右侧
+                rightPanel.Controls.Add(btnCancel); // 保存的左边
+
+                // 组装底部面板
+                bottomPanel.Controls.Add(rightPanel); // 先加 Right
+                bottomPanel.Controls.Add(leftPanel);  // 再加 Left
+
+                form.Controls.Add(txtTemplate);
+                form.Controls.Add(bottomPanel);
+                form.Controls.Add(lblTip);
+
+                form.ShowDialog(this);
+            }
+        }
+
+        private void SavePromptTemplate(string text)
+        {
+            List<PromptConfigModel> records;
+            try
+            {
+                using var db = new DatabaseHelper<PromptConfigModel>(DbPath);
+                records = db.GetAll();
+                if (records.Count == 0)
+                {
+                    var cfg = new PromptConfigModel { TemplateText = text };
+                    db.Add(cfg);
+                }
+                else
+                {
+                    var cfg = records.FirstOrDefault() ?? new PromptConfigModel();
+                    cfg.TemplateText = text;
+                    db.Update(cfg);
+                }
+            }
+            catch (Exception ex)
+            {
+                recordsListFlow.Controls.Add(new Label { Text = "更新AI模板失败: " + ex.Message, AutoSize = true, ForeColor = Color.Firebrick, Padding = new Padding(15) });
+                recordsListFlow.ResumeLayout();
+            }
+        }
+
+        private PromptConfigModel GetPromptTemplate()
+        {
+            List<PromptConfigModel> records;
+            try
+            {
+                using (var db = new DatabaseHelper<PromptConfigModel>(DbPath)) records = db.GetAll();
+            }
+            catch (Exception ex)
+            {
+                recordsListFlow.Controls.Add(new Label { Text = "加载AI模板失败: " + ex.Message, AutoSize = true, ForeColor = Color.Firebrick, Padding = new Padding(15) });
+                recordsListFlow.ResumeLayout();
+                return null;
+            }
+
+            return records.FirstOrDefault() ?? new PromptConfigModel(); ;
+        }
+
         private async void Card_OnMatchClicked(object sender, MatchModel match)
         {
             if (webView.CoreWebView2 == null) return;
             SwitchRightPanel(webView);
-            string dateStr = GetChineseDate(match.MatchDate);
-            string prompt = $"请根据最新的数据分析一下北京时间{dateStr}的{match.LeagueAllName}比赛，{match.HomeTeamName}对战{match.AwayTeamName}。请分析一下双方球队球员总价、球队战力、可能的比赛走势，以及各个平台预测的可能比分。";
+
+            // ================= 1. 获取用户保存的模板 =================
+            string template = string.IsNullOrEmpty(GetPromptTemplate().TemplateText) ? DefaultPromptTemplate : GetPromptTemplate().TemplateText;
+
+            // ================= 2. 准备替换的参数 =================
+            string dateStr = GetChineseDate(match.MatchDate); // 格式如：12月04日 周五
+
+            // ================= 3. 执行参数替换 =================
+            // 使用链式 Replace，将大括号内的占位符替换为真实数据
+            string prompt = template
+                .Replace("{dateStr}", dateStr)
+                .Replace("{LeagueAllName}", match.LeagueAllName)
+                .Replace("{HomeTeamName}", match.HomeTeamName)
+                .Replace("{AwayTeamName}", match.AwayTeamName);
+
+            // ================= 4. 发送给浏览器 =================
             string currentHost = webView.Source?.Host ?? "";
             bool isOnTargetPlatform = _currentPlatform switch
             {
@@ -1561,6 +1981,7 @@ namespace SporteryForFun
                 AIPlatform.Wenxin => currentHost.Contains("baidu.com"),
                 _ => false
             };
+
             if (!isOnTargetPlatform)
             {
                 _pendingPrompt = prompt;
@@ -1674,9 +2095,11 @@ namespace SporteryForFun
 
         private string GetChineseDate(string dateStr)
         {
+            // 尝试解析官方返回的日期字符串（如 "2026-12-04"）
             if (!DateTime.TryParse(dateStr, out var date)) return dateStr;
             string[] weekDays = { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
-            return $"{date.Month}月{date.Day}日{weekDays[(int)date.DayOfWeek]}";
+            // 【修改点】在返回的字符串前面加上年份和空格
+            return $"{date.Year}年{date.Month}月{date.Day}日{weekDays[(int)date.DayOfWeek]}";
         }
 
         // ---------- 各大平台网页自动发消息的 JS 脚本 ----------
@@ -1854,6 +2277,93 @@ namespace SporteryForFun
             }
         }
 
+        // 防止重复触发后台预加载的标志位
+        private bool _isPreloadingStandings = false;
+
+        /// <summary>
+        /// 【新增】后台空闲时，预加载所有涉及联赛的积分榜数据
+        /// </summary>
+        private async Task PreloadStandingsCacheAsync()
+        {
+            if (_isPreloadingStandings) return;
+            _isPreloadingStandings = true;
+
+            try
+            {
+                // 获取当前列表中所有不重复的联赛名称
+                var leagues = _allCards
+                    .Select(c => c.MatchData.LeagueAbbName)
+                    .Where(l => !string.IsNullOrEmpty(l))
+                    .Distinct()
+                    .ToList();
+
+                foreach (var league in leagues)
+                {
+                    // 如果缓存里已经有这个联赛的数据，说明已经加载过（或刚刚点过），直接跳过
+                    if (_standingsDataCache.ContainsKey(league)) continue;
+
+                    // 纯网络拉取，不碰 UI
+                    var standingsData = await FetchStandingsDataFromApiAsync(league);
+                    if (standingsData != null && standingsData.Count > 0)
+                    {
+                        _standingsDataCache[league] = standingsData;
+                    }
+
+                    // 【关键】每次请求后停顿 1.5 秒，防止频繁请求被球小策 API 限流，也避免瞬间占用大量网络带宽
+                    await Task.Delay(1500);
+                }
+            }
+            catch (Exception ex)
+            {
+                // 后台预加载失败静默处理，不影响用户
+                System.Diagnostics.Debug.WriteLine($"后台预加载积分榜失败: {ex.Message}");
+            }
+            finally
+            {
+                _isPreloadingStandings = false;
+            }
+        }
+
+        /// <summary>
+        /// 【新增】纯粹从 API 拉取积分榜数据的逻辑（不包含任何 UI 操作）
+        /// </summary>
+        private async Task<List<QiuXiaoCeTeamStanding>> FetchStandingsDataFromApiAsync(string leagueName)
+        {
+            try
+            {
+                // 1. 查联赛ID
+                int leagueId;
+                if (_leagueIdCache.TryGetValue(leagueName, out int cachedId))
+                {
+                    leagueId = cachedId;
+                }
+                else
+                {
+                    string url1 = $"https://www.qiuxiaoce.com/wp-json/abv2-creator/v1/leagues?q={Uri.EscapeDataString(leagueName)}";
+                    string json1 = await _scoreHttpClient.GetStringAsync(url1);
+                    var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                    var resp1 = JsonSerializer.Deserialize<QiuXiaoCeLeagueResponse>(json1, options);
+
+                    if (resp1?.data == null || resp1.data.Count == 0) return null;
+
+                    leagueId = resp1.data[0].league_id;
+                    _leagueIdCache[leagueName] = leagueId;
+                }
+
+                // 2. 获取积分榜
+                string url2 = $"https://www.qiuxiaoce.com/wp-json/abv2-creator/v1/standings?league_id={leagueId}";
+                string json2 = await _scoreHttpClient.GetStringAsync(url2);
+                var options2 = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                var resp2 = JsonSerializer.Deserialize<QiuXiaoCeStandingsResponse>(json2, options2);
+
+                return resp2?.data;
+            }
+            catch
+            {
+                return null; // 网络失败静默返回 null
+            }
+        }
+
         /// <summary>
         /// 队名匹配辅助方法（处理简繁体、后缀差异，如“队”、“FC”）
         /// </summary>
@@ -1868,5 +2378,37 @@ namespace SporteryForFun
 
             return cleanLocal.Contains(cleanThird) || cleanThird.Contains(cleanLocal);
         }
+    }
+
+    // ================= 【新增】用于解析球小策 JSON 的实体类 =================
+    public class QiuXiaoCeLeagueResponse
+    {
+        public bool success { get; set; }
+        public List<QiuXiaoCeLeagueItem> data { get; set; }
+    }
+    public class QiuXiaoCeLeagueItem
+    {
+        public int league_id { get; set; }
+        public string name_zh { get; set; }
+        public string name_en { get; set; }
+    }
+
+    public class QiuXiaoCeStandingsResponse
+    {
+        public bool success { get; set; }
+        public List<QiuXiaoCeTeamStanding> data { get; set; }
+    }
+    public class QiuXiaoCeTeamStanding
+    {
+        public int rank { get; set; }
+        public string team_name { get; set; }
+        public int points { get; set; }
+        public int matches_played { get; set; }
+        public int wins { get; set; }
+        public int draws { get; set; }
+        public int losses { get; set; }
+        public int goals_for { get; set; }
+        public int goals_against { get; set; }
+        public int goals_diff { get; set; }
     }
 }
