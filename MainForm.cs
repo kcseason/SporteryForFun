@@ -63,6 +63,7 @@ namespace SporteryForFun
         private Button btnDeleteRecord;
         private Panel recordDetailSummaryPanel;
         private FlowLayoutPanel recordDetailCardsFlow;
+        private CheckBox chkRecordIsFinal;
         private HistoryModel _currentDetailRecord;
         private bool _isEditingRecord = false;
 
@@ -714,6 +715,7 @@ namespace SporteryForFun
                     MaxBonus = summary.maxBonus,
                     FinalBonus = 0m,
                     ActualBonus = 0m,
+                    IsFinal = false,
                     SavedTime = DateTime.Now
                 };
 
@@ -945,7 +947,7 @@ namespace SporteryForFun
                 records = records.Where(r => r.SavedTime >= start && r.SavedTime <= end).ToList();
             }
 
-            // 3. 更新统计数据看板
+            // 3. 更新统计数据看板：仅统计正式记录
             UpdateStatistics(records);
 
             if (records.Count == 0)
@@ -982,17 +984,19 @@ namespace SporteryForFun
         {
             if (lblStats1Title == null) return;
 
-            int totalCount = records.Count;
-            decimal totalCost = records.Sum(r => r.CostMoney);
+            List<HistoryModel> finalRecords = records.Where(r => r.IsFinal == true).ToList();
 
-            int winCount = records.Count(r => r.FinalBonus > 0);
-            decimal totalBonus = records.Sum(r => r.FinalBonus);
+            int totalCount = finalRecords.Count;
+            decimal totalCost = finalRecords.Sum(r => r.CostMoney);
+
+            int winCount = finalRecords.Count(r => r.FinalBonus > 0);
+            decimal totalBonus = finalRecords.Sum(r => r.FinalBonus);
 
             decimal totalProfit = totalBonus - totalCost;
             double winRate = totalCount > 0 ? (double)winCount / totalCount * 100 : 0;
             double profitRate = totalCost > 0 ? (double)totalProfit / (double)totalCost * 100 : 0;
 
-            lblStats1Title.Text = "保存方案数";
+            lblStats1Title.Text = "正式方案数";
             lblStats1Value.Text = totalCount.ToString();
             lblStats1Sub.Text = $"金额 {totalCost:F2} 元";
 
@@ -1044,12 +1048,29 @@ namespace SporteryForFun
 
             Label lblCost = new Label { Text = $"花费 {record.CostMoney:F2} 元", Location = new Point(440, 10), AutoSize = true, Font = new Font("微软雅黑", 11F), ForeColor = Color.Black };
 
+            Label lblFinalBadge = null;
+            if (record.IsFinal == true)
+            {
+                lblFinalBadge = new Label
+                {
+                    Text = "正式",
+                    Location = new Point(620, 25),
+                    Size = new Size(32, 20),
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    Font = new Font("微软雅黑", 8.5F, FontStyle.Bold),
+                    BackColor = Color.Firebrick,
+                    ForeColor = Color.White,
+                    Cursor = Cursors.Hand
+                };
+            }
+
             int matchCount = record.matchModels?.Count ?? 0;
             Label lblPass = new Label { Text = $"{record.CurrentPassType}  ×  {record.CurrentMultiplier}倍  ·  共{matchCount}场", Location = new Point(15, 38), AutoSize = true, Font = new Font("微软雅黑", 9F), ForeColor = Color.DimGray };
 
             row.Controls.Add(lblTime);
             row.Controls.Add(lblStatus);
             row.Controls.Add(lblCost);
+            if (lblFinalBadge != null) row.Controls.Add(lblFinalBadge);
             row.Controls.Add(lblPass);
 
             // 如果已出结果，处理下方的奖金和盈利显示
@@ -1084,6 +1105,7 @@ namespace SporteryForFun
 
             EventHandler onClick = (s, e) => SelectRecordRow(row, record);
             row.Click += onClick; lblTime.Click += onClick; lblStatus.Click += onClick; lblCost.Click += onClick; lblPass.Click += onClick;
+            if (lblFinalBadge != null) lblFinalBadge.Click += onClick;
 
             return row;
         }
@@ -1181,6 +1203,9 @@ namespace SporteryForFun
                     card.SetScoreEditable(true);
                 }
             }
+
+            // 重建汇总栏，使“正式”复选框进入可编辑状态，并同步刚拉取的比分状态
+            UpdateRecordDetailSummary(_currentDetailRecord);
         }
 
         private void BtnCancelRecord_Click(object sender, EventArgs e)
@@ -1206,6 +1231,8 @@ namespace SporteryForFun
         private void BtnSaveRecord_Click(object sender, EventArgs e)
         {
             if (_currentDetailRecord == null) return;
+
+            _currentDetailRecord.IsFinal = chkRecordIsFinal?.Checked ?? (_currentDetailRecord.IsFinal == true);
 
             // 判断是否全部输入完毕
             bool allEntered = _currentDetailRecord.matchModels != null && _currentDetailRecord.matchModels.All(m => m.HomeScore != null && m.AwayScore != null);
@@ -1340,7 +1367,28 @@ namespace SporteryForFun
             recordDetailSummaryPanel.Controls.Add(MakePanel(345, "中奖情况", statusText, statusColor, 180));
 
             int matchCount = record.matchModels?.Count ?? 0;
-            recordDetailSummaryPanel.Controls.Add(MakePanel(540, "过关方式", $"{record.CurrentPassType} × {record.CurrentMultiplier} (共{matchCount}场)", Color.Black, 280));
+            recordDetailSummaryPanel.Controls.Add(MakePanel(540, "过关方式", $"{record.CurrentPassType} × {record.CurrentMultiplier} (共{matchCount}场)", Color.Black, 245));
+
+            chkRecordIsFinal = new CheckBox
+            {
+                Text = "正式",
+                AutoSize = true,
+                Location = new Point(800, 25),
+                Font = titleFont,
+                Checked = record.IsFinal == true,
+                Enabled = _isEditingRecord,
+                Cursor = _isEditingRecord ? Cursors.Hand : Cursors.Default,
+                BackColor = Color.Transparent
+            };
+            chkRecordIsFinal.CheckedChanged += (s, e) =>
+            {
+                if (_isEditingRecord && _currentDetailRecord == record)
+                {
+                    record.IsFinal = chkRecordIsFinal.Checked;
+                }
+            };
+            recordDetailSummaryPanel.Controls.Add(chkRecordIsFinal);
+            chkRecordIsFinal.BringToFront();
 
             recordDetailSummaryPanel.ResumeLayout(false);
             recordDetailSummaryPanel.PerformLayout();
@@ -1609,38 +1657,50 @@ namespace SporteryForFun
 
                 if (matches.Count > 0)
                 {
-                    // 按场次编号前两位进行分组（代表不同的日期）
-                    var groupedMatches = matches.GroupBy(m => m.MatchNum.Length >= 2 ? m.MatchNum.Substring(0, 2) : "00").OrderBy(g => g.Key);
+                    // 分组方式保持不变：按场次编号前两位分组（10XX=周一、20XX=周二 …… 60XX=周六、70XX=周日）
+                    // 仅调整分组之间的排列顺序：按推算出的真实比赛日期升序，日期最靠前的排在最上面
+                    var groupedMatches = matches
+                        .GroupBy(m => m.MatchNum.Length >= 2 ? m.MatchNum.Substring(0, 2) : "00")
+                        .Select(g =>
+                        {
+                            DayOfWeek targetDayOfWeek = g.Key switch
+                            {
+                                "10" => DayOfWeek.Monday,
+                                "20" => DayOfWeek.Tuesday,
+                                "30" => DayOfWeek.Wednesday,
+                                "40" => DayOfWeek.Thursday,
+                                "50" => DayOfWeek.Friday,
+                                "60" => DayOfWeek.Saturday,
+                                "70" => DayOfWeek.Sunday,
+                                _ => DayOfWeek.Monday
+                            };
+
+                            // 由该组场次的比赛日期推算实际比赛日期，与标题显示的日期保持一致
+                            DateTime? groupDate = null;
+                            foreach (var item in g)
+                            {
+                                if (!DateTime.TryParse(item.MatchDate, out var dt)) continue;
+                                int loopCount = 7;
+                                while (dt.DayOfWeek != targetDayOfWeek && loopCount > 0) { dt = dt.AddDays(-1); loopCount--; }
+                                if (!groupDate.HasValue || dt.Date < groupDate.Value) groupDate = dt.Date;
+                            }
+
+                            return new { Key = g.Key, WeekDay = targetDayOfWeek, Date = groupDate, Matches = g.ToList() };
+                        })
+                        .OrderBy(x => x.Date ?? DateTime.MaxValue)
+                        .ThenBy(x => x.Key)
+                        .ToList();
+
                     bool isFirstGroup = true;
+                    string[] weekDays = { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
 
                     foreach (var group in groupedMatches)
                     {
-                        var groupMatches = group.ToList();
-                        var firstMatch = groupMatches[0];
-
-                        // 推算实际日期和星期
-                        DayOfWeek targetDayOfWeek = group.Key switch
-                        {
-                            "10" => DayOfWeek.Monday,
-                            "20" => DayOfWeek.Tuesday,
-                            "30" => DayOfWeek.Wednesday,
-                            "40" => DayOfWeek.Thursday,
-                            "50" => DayOfWeek.Friday,
-                            "60" => DayOfWeek.Saturday,
-                            "70" => DayOfWeek.Sunday,
-                            _ => DayOfWeek.Monday
-                        };
-                        string[] weekDays = { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
-                        string weekDayStr = weekDays[(int)targetDayOfWeek];
-                        string dateStr = "";
-
-                        if (DateTime.TryParse(firstMatch.MatchDate, out var dt))
-                        {
-                            int loopCount = 7;
-                            while (dt.DayOfWeek != targetDayOfWeek && loopCount > 0) { dt = dt.AddDays(-1); loopCount--; }
-                            dateStr = $"{dt.Month}-{dt.Day} {weekDayStr}";
-                        }
-                        else dateStr = $"未知日期 {weekDayStr}";
+                        var groupMatches = group.Matches;
+                        string weekDayStr = weekDays[(int)group.WeekDay];
+                        string dateStr = group.Date.HasValue
+                            ? $"{group.Date.Value.Month}-{group.Date.Value.Day} {weekDayStr}"
+                            : $"未知日期 {weekDayStr}";
 
                         if (!isFirstGroup)
                         {
@@ -2512,7 +2572,7 @@ namespace SporteryForFun
         /// </summary>
         private HistoryModel ParseOcrText(string text)
         {
-            var history = new HistoryModel { SavedTime = DateTime.Now };
+            var history = new HistoryModel { SavedTime = DateTime.Now, IsFinal = false };
 
             // ================= 1. 解析全局信息 =================
             // 倍数：如 "10倍"
