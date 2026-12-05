@@ -127,6 +127,8 @@ namespace SporteryForFun
 
         /// <summary> 保存时间 </summary>
         public DateTime SavedTime { get; set; } = DateTime.Now;
+
+        public bool IsFinal { get; set; } = false;
     }
 
     /// <summary>

@@ -8,7 +8,9 @@ namespace SporteryForFun
     using System.IO;
     using System.Linq;
     using System.Net.Http;
+    using System.Text;
     using System.Text.Json;
+    using System.Text.RegularExpressions;
     using System.Threading.Tasks;
     using System.Windows.Forms;
 
@@ -379,21 +381,33 @@ namespace SporteryForFun
             Panel recordsHeader = new Panel { Width = 680, Height = 38, BackColor = Color.White, Location = new Point(10, 2) };
             recordsHeader.Paint += (s, e) => e.Graphics.DrawLine(new Pen(Color.FromArgb(220, 220, 220), 1), 0, recordsHeader.Height - 1, recordsHeader.Width, recordsHeader.Height - 1);
 
-            cmbRecordFilter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("微软雅黑", 10F), Width = 100, Location = new Point(15, 5) };
+            cmbRecordFilter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("微软雅黑", 10F), Width = 90, Location = new Point(8, 5) };
             cmbRecordFilter.Items.AddRange(new string[] { "全部状态", "进行中", "已中奖", "未中奖" });
 
-            Label lblRangeTitle = new Label { Text = "范围", AutoSize = true, Location = new Point(132, 8), Font = new Font("微软雅黑", 10F), ForeColor = Color.Black };
+            Label lblRangeTitle = new Label { Text = "范围", AutoSize = true, Location = new Point(115, 8), Font = new Font("微软雅黑", 10F), ForeColor = Color.Black };
 
-            dtpStartMonth = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy年MM月", ShowUpDown = true, Font = new Font("微软雅黑", 10F), Width = 110, Location = new Point(170, 5) };
-            Label lblTo = new Label { Text = "到", AutoSize = true, Location = new Point(282, 8), Font = new Font("微软雅黑", 10F), ForeColor = Color.Black };
-            dtpEndMonth = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy年MM月", ShowUpDown = true, Font = new Font("微软雅黑", 10F), Width = 110, Location = new Point(310, 5) };
+            dtpStartMonth = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy年MM月", ShowUpDown = true, Font = new Font("微软雅黑", 10F), Width = 110, Location = new Point(153, 5) };
+            Label lblTo = new Label { Text = "到", AutoSize = true, Location = new Point(265, 8), Font = new Font("微软雅黑", 10F), ForeColor = Color.Black };
+            dtpEndMonth = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy年MM月", ShowUpDown = true, Font = new Font("微软雅黑", 10F), Width = 110, Location = new Point(293, 5) };
 
-            Button btnRefresh = new Button { Text = "刷新", FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 9F), Size = new Size(60, 26), Location = new Point(440, 6), Cursor = Cursors.Hand };
+            Button btnRefresh = new Button { Text = "刷新", FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 9F), Size = new Size(60, 26), Location = new Point(423, 6), Cursor = Cursors.Hand };
             btnRefresh.FlatAppearance.BorderColor = Color.LightGray;
-            Button btnReset = new Button { Text = "重置", FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 9F), Size = new Size(60, 26), Location = new Point(510, 6), Cursor = Cursors.Hand };
+            Button btnReset = new Button { Text = "重置", FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 9F), Size = new Size(60, 26), Location = new Point(493, 6), Cursor = Cursors.Hand };
             btnReset.FlatAppearance.BorderColor = Color.LightGray;
 
-            chkShowStats = new CheckBox { Text = "统计", AutoSize = true, Location = new Point(580, 8), Font = new Font("微软雅黑", 9F), Checked = false, Cursor = Cursors.Hand };
+            chkShowStats = new CheckBox { Text = "统计", AutoSize = true, Location = new Point(563, 8), Font = new Font("微软雅黑", 9F), Checked = false, Cursor = Cursors.Hand };
+            // 【新增】导入按钮
+            Button btnImport = new Button
+            {
+                Text = "导入",
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("微软雅黑", 9F),
+                Size = new Size(50, 26),
+                Location = new Point(618, 6),
+                Cursor = Cursors.Hand
+            };
+            btnImport.FlatAppearance.BorderColor = Color.LightGray;
+            btnImport.Click += (s, e) => ImportHistoryFromImage();
 
             // 初始化默认条件
             cmbRecordFilter.SelectedIndex = 0;
@@ -421,6 +435,7 @@ namespace SporteryForFun
             recordsHeader.Controls.Add(btnRefresh);
             recordsHeader.Controls.Add(btnReset);
             recordsHeader.Controls.Add(chkShowStats);
+            recordsHeader.Controls.Add(btnImport);
             topContainer.Controls.Add(recordsHeader);
 
             // 2. 统计信息看板
@@ -824,8 +839,11 @@ namespace SporteryForFun
         /// <summary>
         /// 计算当前选号的注数、花费金额和理论最高奖金
         /// </summary>
-        private (int betCount, decimal amount, decimal maxBonus) ComputeBetSummary(List<MatchModel> selectedMatches)
+        private (int betCount, decimal amount, decimal maxBonus) ComputeBetSummary(List<MatchModel> selectedMatches, string passType = "", int multiplier = 0)
         {
+            var _passType = string.IsNullOrEmpty(passType) ? _currentPassType : passType;
+            var _multiplier = multiplier <= 0 ? _currentMultiplier : multiplier;
+
             int N = selectedMatches.Count;
             if (N == 0) return (0, 0m, 0m);
 
@@ -846,22 +864,22 @@ namespace SporteryForFun
             int betCount = 0;
             decimal maxBonus = 0m;
 
-            if (_currentPassType == "单关")
+            if (_passType == "单关")
             {
                 // 单关：每场比赛算一注
-                foreach (var odds in oddsList) { betCount += odds.Count; maxBonus += odds.Max() * 2 * _currentMultiplier; }
+                foreach (var odds in oddsList) { betCount += odds.Count; maxBonus += odds.Max() * 2 * _multiplier; }
             }
             else
             {
                 // 串关：利用排列组合生成所有注单
-                if (int.TryParse(_currentPassType.Replace("串1", ""), out int M) && M >= 2)
+                if (int.TryParse(_passType.Replace("串1", ""), out int M) && M >= 2)
                 {
                     betCount = GenerateAllBets(oddsList, M).Count;
-                    maxBonus = CalculateTheoreticalMaxPrize(oddsList, M, _currentMultiplier);
+                    maxBonus = CalculateTheoreticalMaxPrize(oddsList, M, _multiplier);
                 }
             }
 
-            return (betCount, betCount * 2 * _currentMultiplier, maxBonus);
+            return (betCount, betCount * 2 * _multiplier, maxBonus);
         }
 
         private void CalculateAmountAndBonus(List<MatchCardControl> selectedMatches)
@@ -1143,7 +1161,7 @@ namespace SporteryForFun
             await FetchScoresForCurrentRecordAsync(_currentDetailRecord);
 
             btnEditRecord.Enabled = true;
-            btnEditRecord.Text = "更新比分";
+            btnEditRecord.Text = "修改";
             this.Cursor = Cursors.Default;
 
             // 然后再进入编辑模式，此时 UI 会绑定刚才拉取到的最新数据
@@ -2373,10 +2391,338 @@ namespace SporteryForFun
             if (localName == thirdName) return true;
 
             // 去除常见干扰后缀
-            string cleanLocal = localName.Replace("队", "").Replace("FC", "").Replace(" ", "");
-            string cleanThird = thirdName.Replace("队", "").Replace("FC", "").Replace(" ", "");
+            string cleanLocal = localName.Replace("队", "").Replace("FC", "").Replace(" ", "").Replace("日尔曼", "日耳曼");
+            string cleanThird = thirdName.Replace("队", "").Replace("FC", "").Replace(" ", "").Replace("日尔曼", "日耳曼");
 
             return cleanLocal.Contains(cleanThird) || cleanThird.Contains(cleanLocal);
+        }
+
+        /// <summary>
+        /// 导入截图并半自动解析
+        /// </summary>
+        private void ImportHistoryFromImage()
+        {
+            using (OpenFileDialog ofd = new OpenFileDialog { Filter = "图片文件|*.jpg;*.jpeg;*.png;*.bmp" })
+            {
+                if (ofd.ShowDialog() != DialogResult.OK) return;
+
+                // 这里为了演示，我们直接弹出文本框让用户粘贴/修改 OCR 结果。
+                // 在实际应用中，你可以在这里调用百度 OCR SDK，把 ofd.FileName 传进去，把结果展示在弹窗里。
+
+                using (var form = new Form())
+                {
+                    form.Text = "OCR 识别结果纠错与解析";
+                    form.Size = new Size(750, 800);
+                    form.StartPosition = FormStartPosition.CenterParent;
+                    form.FormBorderStyle = FormBorderStyle.FixedDialog;
+                    form.MaximizeBox = false;
+                    form.MinimizeBox = false;
+                    form.BackColor = Color.White;
+
+                    Label lblTip = new Label
+                    {
+                        Text = "请核对并修改下方识别出的文本（保持基本格式）。\n提示：在对应的赔率前面加上星号(*)可标记为“已选中”，例如：胜 1.71 平 *3.68 负 3.55",
+                        Dock = DockStyle.Top,
+                        Height = 45,
+                        TextAlign = ContentAlignment.MiddleLeft,
+                        Padding = new Padding(10, 0, 0, 0),
+                        ForeColor = Color.DimGray
+                    };
+
+                    TextBox txtOcr = new TextBox
+                    {
+                        Multiline = true,
+                        Dock = DockStyle.Fill,
+                        ScrollBars = ScrollBars.Both,
+                        Font = new Font("微软雅黑", 12F),
+                        WordWrap = true,
+                        Text = CleanRawOcrText(OcrHelper.RecognizeText(ofd.FileName).Replace("\r\n", "\n").Replace("\n", Environment.NewLine)) // 模拟从图片获取的文本
+                    };
+
+                    Panel bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 60, BackColor = Color.FromArgb(245, 245, 245) };
+                    bottomPanel.Paint += (s, e) => e.Graphics.DrawLine(new Pen(Color.LightGray), 0, 0, bottomPanel.Width, 0);
+
+                    Button btnParse = new Button
+                    {
+                        Text = "解析并保存",
+                        Dock = DockStyle.Right,
+                        Width = 120,
+                        BackColor = Color.Blue,
+                        ForeColor = Color.White,
+                        Font = new Font("微软雅黑", 11F, FontStyle.Bold),
+                        FlatStyle = FlatStyle.Flat,
+                        Cursor = Cursors.Hand
+                    };
+                    btnParse.FlatAppearance.BorderSize = 0;
+
+                    btnParse.Click += (s, e) =>
+                    {
+                        try
+                        {
+                            var history = ParseOcrText(txtOcr.Text);
+                            if (history == null || history.matchModels.Count == 0)
+                            {
+                                MessageBox.Show("未能解析出有效比赛数据，请检查格式。", "解析失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                                return;
+                            }
+
+                            // 保存到数据库
+                            long newId = ModelDbHelper<HistoryModel>.Add(history);
+                            history.Id = newId;
+                            form.DialogResult = DialogResult.OK;
+                            form.Close();
+
+                            // 刷新列表并显示
+                            ShowRecordsList();
+                            _currentDetailRecord = history;
+                            ShowRecordDetail(history);
+                        }
+                        catch (Exception ex)
+                        {
+                            MessageBox.Show($"解析异常: {ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        }
+                    };
+
+                    Button btnCancel = new Button
+                    {
+                        Text = "取消",
+                        Dock = DockStyle.Right,
+                        Width = 100,
+                        FlatStyle = FlatStyle.Flat,
+                        Font = new Font("微软雅黑", 11F),
+                        Cursor = Cursors.Hand
+                    };
+                    btnCancel.FlatAppearance.BorderColor = Color.LightGray;
+                    btnCancel.Click += (s, e) => { form.DialogResult = DialogResult.Cancel; form.Close(); };
+
+                    bottomPanel.Controls.Add(btnParse);
+                    bottomPanel.Controls.Add(btnCancel);
+
+                    form.Controls.Add(txtOcr);
+                    form.Controls.Add(bottomPanel);
+                    form.Controls.Add(lblTip);
+
+                    form.ShowDialog(this);
+                }
+            }
+        }
+
+        /// <summary>
+        /// 解析 OCR 文本生成 HistoryModel
+        /// </summary>
+        private HistoryModel ParseOcrText(string text)
+        {
+            var history = new HistoryModel { SavedTime = DateTime.Now };
+
+            // ================= 1. 解析全局信息 =================
+            // 倍数：如 "10倍"
+            var matchMult = Regex.Match(text, @"(\d+)\s*倍");
+            if (matchMult.Success) history.CurrentMultiplier = int.Parse(matchMult.Groups[1].Value);
+
+            // 金额：如 "共80元" 或 "花费80元"
+            var matchCost = Regex.Match(text, @"(?:共|花费)\s*(\d+(?:\.\d+)?)\s*元");
+            if (matchCost.Success) history.CostMoney = decimal.Parse(matchCost.Groups[1].Value);
+
+            // 过关方式：如 "4串1"
+            var matchPass = Regex.Match(text, @"(\d+串\d+)");
+            if (matchPass.Success) history.CurrentPassType = matchPass.Groups[1].Value;
+
+            // 预计开奖时间：如 "预计 12-04 06:00 开奖" -> 取前一天作为保存时间
+            var matchDate = Regex.Match(text, @"预计\s*(\d{2})-(\d{2})");
+            if (matchDate.Success)
+            {
+                int month = int.Parse(matchDate.Groups[1].Value);
+                int day = int.Parse(matchDate.Groups[2].Value);
+                // 这里假设就是当年的，如果跨年可以额外加判断
+                history.SavedTime = new DateTime(DateTime.Now.Year, month, day).AddDays(-1).AddHours(12);
+            }
+
+            // ================= 2. 逐行解析比赛信息 =================
+            string[] lines = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            MatchModel currentMatch = null;
+
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].Trim();
+
+                // 【修复点 1】遇到 4 位纯数字的场次 ID 直接跳过，绝不把它当成联赛名
+                if (Regex.IsMatch(line, @"^\d{4}$"))
+                {
+                    continue;
+                }
+
+                // 识别比赛基本信息: (主) 阿德莱德 1:2 巴吞联 (客)
+                var matchTeam = Regex.Match(line, @"\(\s*主\s*\)\s*(\S+)\s*(\d+)\s*:\s*(\d+)\s*(\S+)\s*\(\s*客\s*\)");
+                if (matchTeam.Success)
+                {
+                    // 向上找最近的一行 4 位数字作为场次编号
+                    string matchNum = "";
+                    for (int k = i - 1; k >= 0 && k >= i - 3; k--)
+                    {
+                        var numMatch = Regex.Match(lines[k].Trim(), @"^\d{4}$");
+                        if (numMatch.Success) { matchNum = numMatch.Value; break; }
+                    }
+
+                    currentMatch = new MatchModel
+                    {
+                        MatchNum = matchNum,
+                        HomeTeamAbbName = matchTeam.Groups[1].Value,
+                        HomeScore = int.Parse(matchTeam.Groups[2].Value),
+                        AwayScore = int.Parse(matchTeam.Groups[3].Value),
+                        AwayTeamAbbName = matchTeam.Groups[4].Value,
+                        MatchDate = history.SavedTime.AddDays(1).ToString("yyyy-MM-dd"),
+                        GoalLine = "0" // 默认让球为0，后续如果读到让球数会覆盖
+                    };
+                    history.matchModels.Add(currentMatch);
+                    continue;
+                }
+
+                // 如果已经定位到某场比赛，解析其联赛名、让球数及赔率
+                if (currentMatch != null)
+                {
+                    // 1. 解析让球数 (独占一行，如 "+1", "-1", "-2")
+                    if (Regex.IsMatch(line, @"^[+-]\d+$"))
+                    {
+                        currentMatch.GoalLine = line;
+                        continue;
+                    }
+
+                    // 【修复点 2】解析联赛名：加上了 !Regex.IsMatch(line, @"^\d+$")，绝不让纯数字成为联赛名
+                    if (!line.Contains("胜") && !line.Contains("平") && !line.Contains("负") &&
+                        !line.Contains("分析") && !line.Contains("保存") &&
+                        !Regex.IsMatch(line, @"^\d+$") && // 排除纯数字
+                        line.Length <= 6 && string.IsNullOrEmpty(currentMatch.LeagueAbbName)) // 防止覆盖
+                    {
+                        currentMatch.LeagueAbbName = line;
+                        continue;
+                    }
+
+                    // 3. 解析 HAD 赔率 (支持星号标记选中，如：胜 1.71 平 *3.68 负 3.55)
+                    var matchHad = Regex.Match(line, @"胜\s*(\*?)([\d\.]+)\s+平\s*(\*?)([\d\.]+)\s+负\s*(\*?)([\d\.]+)");
+                    if (matchHad.Success)
+                    {
+                        currentMatch.HadWin = matchHad.Groups[2].Value;
+                        currentMatch.HadDraw = matchHad.Groups[4].Value;
+                        currentMatch.HadLose = matchHad.Groups[6].Value;
+
+                        // 解析是否选中 (第1、3、5个括号捕获的是星号)
+                        if (matchHad.Groups[1].Value == "*") currentMatch.SelectedHad.Add("h");
+                        if (matchHad.Groups[3].Value == "*") currentMatch.SelectedHad.Add("d");
+                        if (matchHad.Groups[5].Value == "*") currentMatch.SelectedHad.Add("a");
+                        continue;
+                    }
+
+                    // 4. 解析 HHAD 赔率 (支持星号标记选中，如：让胜 1.77 让平 *3.42 让负 *3.56)
+                    var matchHhad = Regex.Match(line, @"让胜\s*(\*?)([\d\.]+)\s+让平\s*(\*?)([\d\.]+)\s+让负\s*(\*?)([\d\.]+)");
+                    if (matchHhad.Success)
+                    {
+                        currentMatch.HhadWin = matchHhad.Groups[2].Value;
+                        currentMatch.HhadDraw = matchHhad.Groups[4].Value;
+                        currentMatch.HhadLose = matchHhad.Groups[6].Value;
+
+                        // 解析是否选中
+                        if (matchHhad.Groups[1].Value == "*") currentMatch.SelectedHhad.Add("h");
+                        if (matchHhad.Groups[3].Value == "*") currentMatch.SelectedHhad.Add("d");
+                        if (matchHhad.Groups[5].Value == "*") currentMatch.SelectedHhad.Add("a");
+                        continue;
+                    }
+                }
+            }
+
+            // ================= 3. 自动计算理论最高奖金 =================
+            if (history.matchModels.Count > 0 && !string.IsNullOrEmpty(history.CurrentPassType))
+            {
+                try
+                {
+                    var summary = ComputeBetSummary(history.matchModels, history.CurrentPassType, history.CurrentMultiplier);
+                    history.MaxBonus = summary.maxBonus;
+
+                    // 如果全部输入了，计算出最终结果并保存
+                    List<MatchCardControl> cards = history.matchModels.Select(b => new MatchCardControl(b)).ToList();
+                    decimal prize = CalculateExactPrize(cards);
+                    history.FinalBonus = prize;
+                    history.ActualBonus = prize - history.CostMoney;
+                }
+                catch { /* 忽略计算异常 */ }
+            }
+
+            return history;
+        }
+
+        /// <summary>
+        /// 通用 OCR 文本清洗，将杂乱无章的原始识别结果转化为标准的竞彩记录格式
+        /// </summary>
+        private string CleanRawOcrText(string rawText)
+        {
+            var lines = rawText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            var sb = new StringBuilder();
+            bool inMatchSection = false;
+
+            foreach (var l in lines)
+            {
+                string line = l.Trim();
+                if (string.IsNullOrEmpty(line)) continue;
+
+                // 1. 提取头部核心信息（预计开奖、倍数、过关方式）
+                if (line.Contains("预计") && line.Contains("开奖"))
+                {
+                    sb.AppendLine(line);
+                    continue;
+                }
+                if (Regex.IsMatch(line, @"\d+倍") || line.Contains("串1"))
+                {
+                    sb.AppendLine(line);
+                    continue;
+                }
+
+                // 2. 识别比赛块的开头：以 4 位数字开头 (如 "4001 (主)...")
+                // 正则解释：^(4001) 捕获场次号，后面跟任意字符
+                var matchInfo = Regex.Match(line, @"^(\d{4})\s*(.*)$");
+                if (matchInfo.Success)
+                {
+                    inMatchSection = true;
+                    sb.AppendLine(); // 场次之间加一个空行
+                    sb.AppendLine(matchInfo.Groups[1].Value); // 单独打印场次编号 (4001)
+
+                    string restOfLine = matchInfo.Groups[2].Value.Trim();
+                    if (!string.IsNullOrEmpty(restOfLine))
+                    {
+                        sb.AppendLine(restOfLine); // 打印球队信息
+                    }
+                    continue;
+                }
+
+                // 3. 如果进入了比赛区域，开始处理联赛和赔率
+                if (inMatchSection)
+                {
+                    // 遇到结尾的无关文本，直接中断解析
+                    if (line.Contains("填写方案备注") || line.Contains("足球竞猜的是") || line.Contains("名丰"))
+                        break;
+
+                    // 清理多余的“分析”二字
+                    if (line.Contains("分析"))
+                    {
+                        line = line.Replace("分析", "").Trim();
+                    }
+
+                    // 判断是联赛名还是赔率
+                    if (!string.IsNullOrEmpty(line))
+                    {
+                        // 如果包含胜平负，则是赔率
+                        if (line.Contains("胜") || line.Contains("平") || line.Contains("负"))
+                        {
+                            sb.AppendLine(line);
+                        }
+                        // 否则就是联赛名（如：亚冠乙、英超）
+                        else if (line.Length <= 8)
+                        {
+                            sb.AppendLine(line);
+                        }
+                    }
+                }
+            }
+
+            return sb.ToString().Trim();
         }
     }
 

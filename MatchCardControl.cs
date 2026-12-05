@@ -14,7 +14,7 @@
     {
         #region 1. 属性、事件与字段
 
-        public MatchModel MatchData { get; private set; }
+        public MatchModel MatchData { get; set; }
         public bool IsReadOnly { get; private set; }
 
         private bool _isScoreEditable = false; // 标记当前是否允许修改比分
