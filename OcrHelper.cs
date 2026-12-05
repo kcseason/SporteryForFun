@@ -46,19 +46,6 @@ public class OcrHelper
                 // 目前主流版本使用 DetectText
                 OCRResult ocrResult = _ocrEngine.DetectText(bmp);
                 return RebuildTextFromJson(ocrResult.JsonText);
-
-                //if (ocrResult != null && ocrResult.TextBlocks != null)
-                //{
-                //    // 3. 遍历结果块，提取文本
-                //    foreach (var block in ocrResult.TextBlocks)
-                //    {
-                //        // block.Text 就是识别出的单行文字
-                //        if (!string.IsNullOrEmpty(block.Text))
-                //        {
-                //            lines.Add(block.Text.Trim());
-                //        }
-                //    }
-                //}
             }
         }
         catch (System.Exception ex)

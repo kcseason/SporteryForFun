@@ -14,7 +14,17 @@ namespace SporteryForFun
     using System.Text.RegularExpressions;
     using System.Threading.Tasks;
     using System.Windows.Forms;
+    // 依赖抽离出的辅助类：BetCalculator / MatchDataService / OcrRecordParser / AiWebPlatform
 
+    /// <summary>
+    /// 主窗体：只负责整体界面布局、控件事件绑定与业务流程编排。
+    /// 为便于阅读与维护，具体算法与细节处理已抽离到以下辅助类：
+    ///   · BetCalculator      —— 竞彩奖金计算、投注组合生成等纯算法；
+    ///   · MatchDataService   —— 赛程抓取解析、实时比分、积分榜等数据访问；
+    ///   · OcrRecordParser    —— OCR 文本解析与清洗；
+    ///   · AiWebPlatform      —— AI 网页脚本注入、图标与日期格式化；
+    ///   · QiuXiaoCeModels    —— 球小策接口实体模型。
+    /// </summary>
     public class MainForm : Form
     {
         #region 1. 成员变量与常量声明
@@ -43,6 +53,9 @@ namespace SporteryForFun
         private Panel recordsListPanel;
         private FlowLayoutPanel recordsListFlow;
         private Panel _selectedRecordRow;
+        // 【新增】左侧记录列表的“就地刷新”支撑数据：缓存最近一次显示在列表中的记录集合，
+        // 使后台自动获取比分后只需替换变化的那一行并重算统计栏，而不必整表重建（避免闪烁）。
+        private List<HistoryModel> _currentRecordList = new List<HistoryModel>();
         private ComboBox cmbRecordFilter;
         private DateTimePicker dtpStartMonth;
         private DateTimePicker dtpEndMonth;
@@ -90,7 +103,6 @@ namespace SporteryForFun
         private string _currentPassType = "";
         private int _currentMultiplier = 1;
 
-        private enum AIPlatform { DeepSeek, Kimi, Doubao, Wenxin }
         private AIPlatform _currentPlatform = AIPlatform.DeepSeek;
         private Dictionary<AIPlatform, string> _platformLastUrls = new Dictionary<AIPlatform, string>();
 
@@ -99,16 +111,10 @@ namespace SporteryForFun
         private const string PoolCodes = "had,hhad,crs";
         private const string DbPath = "sqliteDb.db";
         private static readonly HttpClient _httpClient = new HttpClient();
-        private static readonly HttpClient _scoreHttpClient = new HttpClient();
-        private static readonly Dictionary<string, string> _dailyJsonCache = new Dictionary<string, string>();
-        // 【新增】缓存 联赛名称 -> 联赛ID，避免重复搜索
-        private static readonly Dictionary<string, int> _leagueIdCache = new Dictionary<string, int>();
 
         // 【新增】复用字体对象，避免循环中 new Font 导致 GDI 句柄暴增引发卡顿
         private readonly Font _boldFont = new Font("微软雅黑", 10F, FontStyle.Bold);
 
-        // 【新增】缓存 联赛名称 -> 积分榜数据，避免同联赛不同比赛重复发起网络请求
-        private static readonly Dictionary<string, List<QiuXiaoCeTeamStanding>> _standingsDataCache = new Dictionary<string, List<QiuXiaoCeTeamStanding>>();
         #endregion
 
         public MainForm()
@@ -557,27 +563,27 @@ namespace SporteryForFun
                 List<QiuXiaoCeTeamStanding> standingsData;
 
                 // 优先从缓存中提取数据
-                if (_standingsDataCache.TryGetValue(leagueName, out var cachedData))
+                if (MatchDataService.StandingsCache.TryGetValue(leagueName, out var cachedData))
                 {
                     standingsData = cachedData;
                 }
                 else
                 {
                     // 缓存不存在，发起网络请求
-                    standingsData = await FetchStandingsDataFromApiAsync(leagueName);
+                    standingsData = await MatchDataService.FetchStandingsDataFromApiAsync(leagueName);
                     if (standingsData == null)
                     {
                         MessageBox.Show($"未在数据源找到联赛【{leagueName}】的积分榜数据。", "提示");
                         return;
                     }
-                    _standingsDataCache[leagueName] = standingsData; // 写入缓存
+                    MatchDataService.StandingsCache[leagueName] = standingsData; // 写入缓存
                 }
 
                 // ================= 渲染 UI =================
                 dgvStandings.SuspendLayout();
 
-                bool isMatchHomeTeam(string name) => IsTeamNameMatch(name, match.HomeTeamAbbName) || IsTeamNameMatch(name, match.HomeTeamName);
-                bool isMatchAwayTeam(string name) => IsTeamNameMatch(name, match.AwayTeamAbbName) || IsTeamNameMatch(name, match.AwayTeamName);
+                bool isMatchHomeTeam(string name) => MatchDataService.IsTeamNameMatch(name, match.HomeTeamAbbName) || MatchDataService.IsTeamNameMatch(name, match.HomeTeamName);
+                bool isMatchAwayTeam(string name) => MatchDataService.IsTeamNameMatch(name, match.AwayTeamAbbName) || MatchDataService.IsTeamNameMatch(name, match.AwayTeamName);
 
                 foreach (var team in standingsData)
                 {
@@ -615,35 +621,6 @@ namespace SporteryForFun
                 lblInfoMatchTitle.Text = $"{match.HomeTeamName} VS {match.AwayTeamName}";
             }
         }
-
-        /// <summary>
-        /// 【新增】改进的队名模糊匹配
-        /// </summary>
-        private bool IsTeamNameMatch(string apiTeamName, string userTeamName)
-        {
-            if (string.IsNullOrWhiteSpace(apiTeamName) || string.IsNullOrWhiteSpace(userTeamName)) return false;
-
-            apiTeamName = apiTeamName.Trim().Replace(" ", "").Replace("俱乐部", "").Replace("队", "");
-            userTeamName = userTeamName.Trim().Replace(" ", "");
-
-            if (apiTeamName.Equals(userTeamName, StringComparison.OrdinalIgnoreCase)) return true;
-            if (apiTeamName.Contains(userTeamName) || userTeamName.Contains(apiTeamName)) return true;
-
-            string shorter = userTeamName.Length <= apiTeamName.Length ? userTeamName : apiTeamName;
-            string longer = userTeamName.Length > apiTeamName.Length ? userTeamName : apiTeamName;
-
-            if (shorter.Length >= 2 && shorter.Length <= 4)
-            {
-                bool allCharsMatch = true;
-                foreach (char c in shorter)
-                {
-                    if (!longer.Contains(c)) { allCharsMatch = false; break; }
-                }
-                if (allCharsMatch) return true;
-            }
-            return false;
-        }
-
 
         // 原有的 Card_OnInfoClicked 替换为以下代码，确保记录 _currentInfoMatch
         private void Card_OnInfoClicked(object sender, MatchModel match)
@@ -720,7 +697,7 @@ namespace SporteryForFun
                 if (selectedMatches.Count == 0) { MessageBox.Show("请先选择至少一场比赛的结果", "提示"); return; }
                 if (string.IsNullOrEmpty(_currentPassType)) { MessageBox.Show("请先选择过关方式", "提示"); return; }
 
-                var summary = ComputeBetSummary(selectedMatches);
+                var summary = BetCalculator.ComputeBetSummary(selectedMatches, _currentPassType, _currentMultiplier);
                 if (summary.betCount == 0) { MessageBox.Show("没有可用的赔率数据", "提示"); return; }
 
                 var history = new HistoryModel
@@ -820,7 +797,7 @@ namespace SporteryForFun
             lblBadge.Text = matchCount.ToString();
 
             // 验证当前的过关方式是否合法，如果不合法，重置为默认
-            if (forceResetPassType || string.IsNullOrEmpty(_currentPassType) || !IsPassTypeValid(_currentPassType, matchCount, hasSingle))
+            if (forceResetPassType || string.IsNullOrEmpty(_currentPassType) || !BetCalculator.IsPassTypeValid(_currentPassType, matchCount, hasSingle))
             {
                 if (matchCount == 1 && hasSingle) _currentPassType = "单关";
                 else if (matchCount >= 2) _currentPassType = $"{matchCount}串1";
@@ -831,15 +808,6 @@ namespace SporteryForFun
             if (chkOnlySelected.Checked) ChkOnlySelected_CheckedChanged(null, null);
         }
 
-        private bool IsPassTypeValid(string passType, int matchCount, bool hasSingle)
-        {
-            if (passType == "单关") return matchCount == 1 && hasSingle;
-            if (passType.EndsWith("串1"))
-            {
-                if (int.TryParse(passType.Replace("串1", ""), out int x)) return x >= 2 && x <= matchCount;
-            }
-            return false;
-        }
 
         private int GetSelectedMatchCount() => _allCards.Count(c => c.MatchData.SelectedHad.Count > 0 || c.MatchData.SelectedHhad.Count > 0);
 
@@ -855,51 +823,6 @@ namespace SporteryForFun
             return false;
         }
 
-        /// <summary>
-        /// 计算当前选号的注数、花费金额和理论最高奖金
-        /// </summary>
-        private (int betCount, decimal amount, decimal maxBonus) ComputeBetSummary(List<MatchModel> selectedMatches, string passType = "", int multiplier = 0)
-        {
-            var _passType = string.IsNullOrEmpty(passType) ? _currentPassType : passType;
-            var _multiplier = multiplier <= 0 ? _currentMultiplier : multiplier;
-
-            int N = selectedMatches.Count;
-            if (N == 0) return (0, 0m, 0m);
-
-            // 收集每场比赛选择的赔率
-            var oddsList = new List<List<decimal>>();
-            foreach (var match in selectedMatches)
-            {
-                var odds = new List<decimal>();
-                if (match.SelectedHad != null)
-                    foreach (var h in match.SelectedHad) if (decimal.TryParse(match.GetHadOdds(h), out decimal o)) odds.Add(o);
-                if (match.SelectedHhad != null)
-                    foreach (var h in match.SelectedHhad) if (decimal.TryParse(match.GetHhadOdds(h), out decimal o)) odds.Add(o);
-                if (odds.Count > 0) oddsList.Add(odds);
-            }
-
-            if (oddsList.Count == 0) return (0, 0m, 0m);
-
-            int betCount = 0;
-            decimal maxBonus = 0m;
-
-            if (_passType == "单关")
-            {
-                // 单关：每场比赛算一注
-                foreach (var odds in oddsList) { betCount += odds.Count; maxBonus += odds.Max() * 2 * _multiplier; }
-            }
-            else
-            {
-                // 串关：利用排列组合生成所有注单
-                if (int.TryParse(_passType.Replace("串1", ""), out int M) && M >= 2)
-                {
-                    betCount = GenerateAllBets(oddsList, M).Count;
-                    maxBonus = CalculateTheoreticalMaxPrize(oddsList, M, _multiplier);
-                }
-            }
-
-            return (betCount, betCount * 2 * _multiplier, maxBonus);
-        }
 
         private void CalculateAmountAndBonus(List<MatchCardControl> selectedMatches)
         {
@@ -907,7 +830,7 @@ namespace SporteryForFun
             try
             {
                 var models = selectedMatches.Select(c => c.MatchData).ToList();
-                var summary = ComputeBetSummary(models);
+                var summary = BetCalculator.ComputeBetSummary(models, _currentPassType, _currentMultiplier);
                 lblMaxBonusValue.Text = $"{summary.maxBonus:F2} 元";
                 lblAmountValue.Text = $"{summary.amount:F2} 元";
             }
@@ -946,17 +869,8 @@ namespace SporteryForFun
 
             records = records.OrderByDescending(r => r.SavedTime).ToList();
 
-            // 1. 状态筛选
-            string filter = cmbRecordFilter?.SelectedItem?.ToString() ?? "全部状态";
-            if (filter != "全部状态")
-            {
-                records = records.Where(r =>
-                {
-                    bool allEntered = r.matchModels != null && r.matchModels.Count > 0 && r.matchModels.All(m => m.HomeScore != null && m.AwayScore != null);
-                    if (!allEntered) return filter == "进行中";
-                    else return (r.FinalBonus > 0) ? (filter == "已中奖") : (filter == "未中奖");
-                }).ToList();
-            }
+            // 1. 状态筛选（与后台“就地刷新”共用同一套判定，避免两处规则不一致）
+            records = records.Where(RecordMatchesFilter).ToList();
 
             // 2. 时间范围筛选
             if (dtpStartMonth != null && dtpEndMonth != null)
@@ -965,6 +879,9 @@ namespace SporteryForFun
                 DateTime end = new DateTime(dtpEndMonth.Value.Year, dtpEndMonth.Value.Month, 1).AddMonths(1).AddSeconds(-1);
                 records = records.Where(r => r.SavedTime >= start && r.SavedTime <= end).ToList();
             }
+
+            // 缓存本次实际显示的记录集合（与下面统计栏使用的列表保持一致），供“就地刷新”重算统计时复用
+            _currentRecordList = records;
 
             // 3. 更新统计数据看板：仅统计正式记录
             UpdateStatistics(records);
@@ -1018,8 +935,81 @@ namespace SporteryForFun
         }
 
         /// <summary>
-        /// 根据当前筛选出的列表，重新计算统计栏的 4 个指标。
+        /// 判断某条记录是否仍符合当前的“状态”筛选条件（规则与 ShowRecordsList 中的筛选完全一致）：
+        ///   尚未录入完比分 → 属于“进行中”；
+        ///   已录入完比分   → 视 FinalBonus 判定“已中奖 / 未中奖”。
+        /// 抽出成独立方法，供后台“就地刷新”复用，保证列表成员判定与刷新逻辑一致。
         /// </summary>
+        private bool RecordMatchesFilter(HistoryModel record)
+        {
+            string filter = cmbRecordFilter?.SelectedItem?.ToString() ?? "全部状态";
+            if (filter == "全部状态") return true;
+
+            bool allEntered = record.matchModels != null && record.matchModels.Count > 0
+                              && record.matchModels.All(m => m.HomeScore != null && m.AwayScore != null);
+            if (!allEntered) return filter == "进行中";
+            return (record.FinalBonus > 0) ? (filter == "已中奖") : (filter == "未中奖");
+        }
+
+        /// <summary>
+        /// 后台自动获取比分后的“就地刷新”：只替换发生变化的那个记录行，
+        /// 并在需要时重算统计栏数值，不再像 ShowRecordsList 那样清空整表再逐行重建，
+        /// 从而消除每分钟自动取分时左侧列表的明显闪烁（滚动位置与其它行都不受影响）。
+        /// 只有当记录状态变化后脱离当前筛选条件（列表成员需要增删）时，才退回整表重建，
+        /// 这种情况只在某条记录刚结算完成的瞬间发生一次。
+        /// </summary>
+        /// <param name="record">本次后台取分后被更新的记录。</param>
+        private void UpdateRecordRowInPlace(HistoryModel record)
+        {
+            if (record == null) return;
+            if (recordsListPanel == null || !recordsListPanel.Visible) return;
+
+            // 1) 状态变化后若已不再符合当前筛选条件，列表成员需要调整，此时整表重建更稳妥
+            if (!RecordMatchesFilter(record))
+            {
+                ShowRecordsList(false);
+                return;
+            }
+
+            // 2) 按记录 Id（挂在行的 Tag 上）找到需要更新的那一行
+            Panel oldRow = null;
+            foreach (Control ctrl in recordsListFlow.Controls)
+            {
+                if (ctrl is Panel p && p.Tag != null && p.Tag.Equals(record.Id)) { oldRow = p; break; }
+            }
+            // 当前列表中找不到这条记录（例如已切到其它页面或其它筛选），无需刷新左侧
+            if (oldRow == null) return;
+
+            // 3) 只重建这一行，并放回原来的位置，保持列表顺序与滚动位置不变
+            int index = recordsListFlow.Controls.GetChildIndex(oldRow);
+            Panel newRow = CreateRecordRow(record);
+
+            recordsListFlow.SuspendLayout();
+            recordsListFlow.Controls.Remove(oldRow);
+            recordsListFlow.Controls.Add(newRow);
+            if (index >= 0) recordsListFlow.Controls.SetChildIndex(newRow, index);
+            recordsListFlow.ResumeLayout();
+
+            // 4) 若被替换的正是当前选中行，把选中高亮与引用迁移到新行（不触及右侧明细，避免右侧重建）
+            if (ReferenceEquals(oldRow, _selectedRecordRow))
+            {
+                _selectedRecordRow = newRow;
+                newRow.BackColor = Color.FromArgb(235, 245, 255);
+                newRow.Invalidate();
+            }
+
+            // 5) 统计栏只统计 IsFinal == true 的记录；该记录的结算金额变化会影响统计栏，需同步重算。
+            //    用缓存列表中最新对象替换同一条记录，保证统计读到的是最新结算结果。
+            if (record.IsFinal == true && _currentRecordList != null)
+            {
+                int cachedIndex = _currentRecordList.FindIndex(r => r.Id == record.Id);
+                if (cachedIndex >= 0)
+                {
+                    _currentRecordList[cachedIndex] = record;
+                    UpdateStatistics(_currentRecordList);
+                }
+            }
+        }
         private void UpdateStatistics(List<HistoryModel> records)
         {
             if (lblStats1Title == null) return;
@@ -1061,7 +1051,8 @@ namespace SporteryForFun
         /// </summary>
         private Panel CreateRecordRow(HistoryModel record)
         {
-            Panel row = new Panel { Width = 680, Height = 70, BackColor = Color.White, Cursor = Cursors.Hand, Margin = new Padding(0, 0, 0, 6) };
+            // Tag 上挂记录 Id，便于后台“就地刷新”时快速定位到对应的那一行
+            Panel row = new Panel { Width = 680, Height = 70, BackColor = Color.White, Cursor = Cursors.Hand, Margin = new Padding(0, 0, 0, 6), Tag = record.Id };
             row.Paint += (s, e) =>
             {
                 var p = (Panel)s;
@@ -1162,7 +1153,115 @@ namespace SporteryForFun
             // 【修改】选中记录并显示明细后立即获取一次最新比分（fetchScoresImmediately 控制），随后由定时器按 1 分钟周期更新
             ShowRecordDetail(record, fetchScoresImmediately);
         }
+        /// <summary>
+        /// 导入截图并半自动解析
+        /// </summary>
+        private void ImportHistoryFromImage()
+        {
+            using (OpenFileDialog ofd = new OpenFileDialog { Filter = "图片文件|*.jpg;*.jpeg;*.png;*.bmp" })
+            {
+                if (ofd.ShowDialog() != DialogResult.OK) return;
 
+                // 这里为了演示，我们直接弹出文本框让用户粘贴/修改 OCR 结果。
+                // 在实际应用中，你可以在这里调用百度 OCR SDK，把 ofd.FileName 传进去，把结果展示在弹窗里。
+
+                using (var form = new Form())
+                {
+                    form.Text = "OCR 识别结果纠错与解析";
+                    form.Size = new Size(750, 900);
+                    form.StartPosition = FormStartPosition.CenterParent;
+                    form.FormBorderStyle = FormBorderStyle.FixedDialog;
+                    form.MaximizeBox = false;
+                    form.MinimizeBox = false;
+                    form.BackColor = Color.White;
+
+                    Label lblTip = new Label
+                    {
+                        Text = "请核对并修改下方识别出的文本（保持基本格式）。\n提示：在对应的赔率前面加上星号(*)可标记为“已选中”，例如：胜 1.71 平 *3.68 负 3.55",
+                        Dock = DockStyle.Top,
+                        Height = 45,
+                        TextAlign = ContentAlignment.MiddleLeft,
+                        Padding = new Padding(10, 0, 0, 0),
+                        ForeColor = Color.DimGray
+                    };
+
+                    TextBox txtOcr = new TextBox
+                    {
+                        Multiline = true,
+                        Dock = DockStyle.Fill,
+                        ScrollBars = ScrollBars.Both,
+                        Font = new Font("微软雅黑", 12F),
+                        WordWrap = true,
+                        Text = OcrRecordParser.CleanRawOcrText(OcrHelper.RecognizeText(ofd.FileName).Replace("\r\n", "\n").Replace("\n", Environment.NewLine)) // 模拟从图片获取的文本
+                    };
+
+                    Panel bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 60, BackColor = Color.FromArgb(245, 245, 245) };
+                    bottomPanel.Paint += (s, e) => e.Graphics.DrawLine(new Pen(Color.LightGray), 0, 0, bottomPanel.Width, 0);
+
+                    Button btnParse = new Button
+                    {
+                        Text = "解析并保存",
+                        Dock = DockStyle.Right,
+                        Width = 120,
+                        BackColor = Color.Blue,
+                        ForeColor = Color.White,
+                        Font = new Font("微软雅黑", 11F, FontStyle.Bold),
+                        FlatStyle = FlatStyle.Flat,
+                        Cursor = Cursors.Hand
+                    };
+                    btnParse.FlatAppearance.BorderSize = 0;
+
+                    btnParse.Click += (s, e) =>
+                    {
+                        try
+                        {
+                            var history = OcrRecordParser.ParseOcrText(txtOcr.Text);
+                            if (history == null || history.matchModels.Count == 0)
+                            {
+                                MessageBox.Show("未能解析出有效比赛数据，请检查格式。", "解析失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                                return;
+                            }
+
+                            // 保存到数据库
+                            long newId = ModelDbHelper<HistoryModel>.Add(history);
+                            history.Id = newId;
+                            form.DialogResult = DialogResult.OK;
+                            form.Close();
+
+                            // 刷新列表并显示（此处不立即取比分；随后显示明细时会按“进行中”条件启动周期更新）
+                            ShowRecordsList(false);
+                            _currentDetailRecord = history;
+                            ShowRecordDetail(history);
+                        }
+                        catch (Exception ex)
+                        {
+                            MessageBox.Show($"解析异常: {ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        }
+                    };
+
+                    Button btnCancel = new Button
+                    {
+                        Text = "取消",
+                        Dock = DockStyle.Right,
+                        Width = 100,
+                        FlatStyle = FlatStyle.Flat,
+                        Font = new Font("微软雅黑", 11F),
+                        Cursor = Cursors.Hand
+                    };
+                    btnCancel.FlatAppearance.BorderColor = Color.LightGray;
+                    btnCancel.Click += (s, e) => { form.DialogResult = DialogResult.Cancel; form.Close(); };
+
+                    bottomPanel.Controls.Add(btnParse);
+                    bottomPanel.Controls.Add(btnCancel);
+
+                    form.Controls.Add(txtOcr);
+                    form.Controls.Add(bottomPanel);
+                    form.Controls.Add(lblTip);
+
+                    form.ShowDialog(this);
+                }
+            }
+        }
         #endregion
 
         #region 5. 右侧选号记录明细 (查看、修改比分、保存、删除)
@@ -1279,7 +1378,7 @@ namespace SporteryForFun
             if (allEntered)
             {
                 // 如果全部输入了，计算出最终结果并保存
-                decimal prize = CalculateExactPrize(recordDetailCardsFlow.Controls.OfType<MatchCardControl>().ToList());
+                decimal prize = BetCalculator.CalculateExactPrize(recordDetailCardsFlow.Controls.OfType<MatchCardControl>().ToList(), _currentDetailRecord.CurrentPassType, _currentDetailRecord.CurrentMultiplier);
                 _currentDetailRecord.FinalBonus = prize;
                 _currentDetailRecord.ActualBonus = prize - _currentDetailRecord.CostMoney;
             }
@@ -1391,7 +1490,7 @@ namespace SporteryForFun
             }
             else
             {
-                decimal exactPrize = CalculateExactPrize(recordDetailCardsFlow.Controls.OfType<MatchCardControl>().ToList());
+                decimal exactPrize = BetCalculator.CalculateExactPrize(recordDetailCardsFlow.Controls.OfType<MatchCardControl>().ToList(), record.CurrentPassType, record.CurrentMultiplier);
                 if (exactPrize > 0)
                 {
                     statusText = $"中奖 {exactPrize:F2} 元";
@@ -1540,7 +1639,7 @@ namespace SporteryForFun
                 var before = target.matchModels.Select(m => (m.HomeScore, m.AwayScore, m.Period)).ToList(); // 【修改】把 Period 一并纳入快照，进程变化时也能刷新显示
 
                 // 自动获取时强制拉取最新数据（不使用本地当日缓存）
-                await FetchScoresForCurrentRecordAsync(target, useCache: false);
+                await MatchDataService.FetchScoresForCurrentRecordAsync(target, useCache: false);
 
                 // 获取过程中界面状态可能已变化（切换面板、进入修改模式或换了记录），需重新确认
                 if (_isEditingRecord || _currentDetailRecord != target) return;
@@ -1554,7 +1653,7 @@ namespace SporteryForFun
                                   && target.matchModels.All(m => m.HomeScore != null && m.AwayScore != null);
                 if (allEntered)
                 {
-                    decimal prize = CalculateExactPrize(recordDetailCardsFlow.Controls.OfType<MatchCardControl>().ToList());
+                    decimal prize = BetCalculator.CalculateExactPrize(recordDetailCardsFlow.Controls.OfType<MatchCardControl>().ToList(), target.CurrentPassType, target.CurrentMultiplier);
                     target.FinalBonus = prize;
                     target.ActualBonus = prize - target.CostMoney;
                 }
@@ -1575,9 +1674,9 @@ namespace SporteryForFun
                 // 刷新右侧明细界面的卡片比分与顶部汇总栏
                 RefreshRecordDetailView(target);
 
-                // 左侧列表若可见，同步刷新（状态与统计一并更新）；
-                // 这里属于后台自动刷新，传 false 避免重建列表时又触发一次“立即获取”。
-                if (recordsListPanel != null && recordsListPanel.Visible) ShowRecordsList(false);
+                // 左侧列表若可见，做“就地刷新”：只替换发生变化的这一行并重算统计栏，
+                // 不整表重建，避免每分钟自动取分时左侧列表明显闪烁。
+                UpdateRecordRowInPlace(target);
             }
             catch (Exception ex)
             {
@@ -1620,241 +1719,10 @@ namespace SporteryForFun
 
         #endregion
 
-        #region 6. 核心算法：中奖金额计算与组合生成
+        // 说明：本窗体只保留业务流程与必要事件；核心算法（奖金计算、投注组合、
+        // 让球解析等）已抽离到 BetCalculator.cs，此处不再包含具体算法实现。
 
-        /// <summary>
-        /// 精确计算当前录入比分后的中奖金额。支持单关、容错串关（如7串1错1场也算）。
-        /// </summary>
-        private decimal CalculateExactPrize(List<MatchCardControl> cards)
-        {
-            // ========== 单关算法 ==========
-            if (_currentDetailRecord.CurrentPassType == "单关")
-            {
-                decimal total = 0;
-                foreach (var card in cards)
-                {
-                    var m = card.MatchData;
-                    if (m.HomeScore == null || m.AwayScore == null) continue; // 单关跳过没输比分的场次
-
-                    int home = m.HomeScore.Value;
-                    int away = m.AwayScore.Value;
-                    int goal = ParseGoalLine(m.GoalLine);
-
-                    // 判定胜平负赛果
-                    string hadResult = home > away ? "h" : (home == away ? "d" : "a");
-                    string hhadResult = (home + goal) > away ? "h" : ((home + goal) == away ? "d" : "a");
-
-                    var hitOdds = new List<decimal>();
-                    // 如果用户选了并且中了，加入赔率列表
-                    if (m.SelectedHad != null && m.SelectedHad.Contains(hadResult))
-                        if (decimal.TryParse(m.GetHadOdds(hadResult), out decimal o)) hitOdds.Add(o);
-                    if (m.SelectedHhad != null && m.SelectedHhad.Contains(hhadResult))
-                        if (decimal.TryParse(m.GetHhadOdds(hhadResult), out decimal o)) hitOdds.Add(o);
-
-                    // 如果该场有命中的选项，计算单注奖金并累加
-                    if (hitOdds.Count > 0) total += hitOdds.Max() * 2 * _currentDetailRecord.CurrentMultiplier;
-                }
-                return total;
-            }
-            // ========== 串关算法 ==========
-            else
-            {
-                var oddsList = new List<List<decimal>>();
-                foreach (var card in cards)
-                {
-                    var m = card.MatchData;
-
-                    // 核心加固：串关只要有任何一场没比分，直接返回0，不提前算奖金
-                    if (m.HomeScore == null || m.AwayScore == null) return 0;
-
-                    int home = m.HomeScore.Value;
-                    int away = m.AwayScore.Value;
-                    int goal = ParseGoalLine(m.GoalLine);
-
-                    string hadResult = home > away ? "h" : (home == away ? "d" : "a");
-                    string hhadResult = (home + goal) > away ? "h" : ((home + goal) == away ? "d" : "a");
-
-                    var hitOdds = new List<decimal>();
-                    if (m.SelectedHad != null && m.SelectedHad.Contains(hadResult))
-                        if (decimal.TryParse(m.GetHadOdds(hadResult), out decimal o)) hitOdds.Add(o);
-                    if (m.SelectedHhad != null && m.SelectedHhad.Contains(hhadResult))
-                        if (decimal.TryParse(m.GetHhadOdds(hhadResult), out decimal o)) hitOdds.Add(o);
-
-                    oddsList.Add(hitOdds);
-                }
-
-                if (int.TryParse(_currentDetailRecord.CurrentPassType.Replace("串1", "").Trim(), out int M) && M >= 2)
-                {
-                    // 生成 N 场比赛的索引组合 (例如 7场选6场，C(7,6)有7种组合)
-                    var matchIndices = Enumerable.Range(0, cards.Count).ToList();
-                    var indexCombinations = GetCombinations(matchIndices, M);
-                    decimal total = 0;
-
-                    foreach (var indices in indexCombinations)
-                    {
-                        bool allHit = true;
-                        var currentMatchOdds = new List<List<decimal>>();
-
-                        // 遍历该组合中的每一场比赛
-                        foreach (var idx in indices)
-                        {
-                            if (oddsList[idx].Count == 0) // 如果该场没中（或未选、未中）
-                            {
-                                allHit = false;
-                                break;
-                            }
-                            currentMatchOdds.Add(oddsList[idx]);
-                        }
-
-                        if (!allHit) continue; // 只要有一场错，该注作废
-
-                        // 如果该组合全部命中，计算其所有复式投注（笛卡尔积）的奖金和
-                        var betsForThisGroup = GetCartesianProduct(currentMatchOdds);
-                        foreach (var bet in betsForThisGroup)
-                        {
-                            total += CalculateSingleBetPrize(bet) * _currentDetailRecord.CurrentMultiplier;
-                        }
-                    }
-                    return total;
-                }
-            }
-            return 0;
-        }
-
-        /// <summary>
-        /// 安全解析让球数，处理可能出现的 "+1"、"-2.0" 格式
-        /// </summary>
-        private int ParseGoalLine(string goalLine)
-        {
-            if (string.IsNullOrWhiteSpace(goalLine) || goalLine == "-" || goalLine == "0") return 0;
-            string gStr = goalLine.Replace("+", "").Trim();
-            if (int.TryParse(gStr, out int g)) return g;
-            if (decimal.TryParse(gStr, out decimal gd)) return (int)gd;
-            return 0;
-        }
-
-        /// <summary>
-        /// 生成笛卡尔积 (处理每场多选的情况)
-        /// 例如: [[1.8, 3.2], [2.0]] => [[1.8, 2.0], [3.2, 2.0]]
-        /// </summary>
-        private static List<List<decimal>> GetCartesianProduct(List<List<decimal>> lists)
-        {
-            if (lists == null || lists.Count == 0) return new List<List<decimal>> { new List<decimal>() };
-            var firstList = lists[0];
-            var remainingLists = lists.Skip(1).ToList();
-            var remainingProducts = GetCartesianProduct(remainingLists);
-            var result = new List<List<decimal>>();
-            foreach (var item in firstList)
-            {
-                foreach (var subList in remainingProducts)
-                {
-                    var newCombination = new List<decimal> { item };
-                    newCombination.AddRange(subList);
-                    result.Add(newCombination);
-                }
-            }
-            return result;
-        }
-
-        /// <summary>
-        /// 生成所有注单（供过关方式计算注数使用）
-        /// </summary>
-        private static List<List<decimal>> GenerateAllBets(List<List<decimal>> matches, int passType)
-        {
-            var allBets = new List<List<decimal>>();
-            var matchIndices = Enumerable.Range(0, matches.Count).ToList();
-            var indexCombinations = GetCombinations(matchIndices, passType);
-            foreach (var indices in indexCombinations)
-            {
-                var currentMatchOdds = indices.Select(idx => matches[idx]).ToList();
-                var betsForThisGroup = GetCartesianProduct(currentMatchOdds);
-                allBets.AddRange(betsForThisGroup);
-            }
-            return allBets;
-        }
-
-        /// <summary>
-        /// 计算理论最高奖金（用于左侧底部栏预览）
-        /// </summary>
-        public static decimal CalculateTheoreticalMaxPrize(List<List<decimal>> selectedOdds, int passTypeN, int multiplier)
-        {
-            int totalMatches = selectedOdds.Count;
-            if (totalMatches < passTypeN) throw new ArgumentException($"选定场次({totalMatches})不能小于串关长度({passTypeN})");
-
-            List<decimal> maxOddsPerMatch = new List<decimal>();
-            foreach (var oddsList in selectedOdds)
-            {
-                if (oddsList == null || oddsList.Count == 0) throw new ArgumentException("每场比赛至少需要选择一个选项");
-                maxOddsPerMatch.Add(oddsList.Max());
-            }
-
-            var matchIndices = Enumerable.Range(0, totalMatches).ToList();
-            var matchCombinations = GetCombinations(matchIndices, passTypeN);
-            decimal totalMaxPrize = 0;
-
-            foreach (var matchIndexCombo in matchCombinations)
-            {
-                var currentMaxOdds = matchIndexCombo.Select(idx => maxOddsPerMatch[idx]).ToList();
-                totalMaxPrize += CalculateSingleBetPrize(currentMaxOdds);
-            }
-
-            return totalMaxPrize * multiplier;
-        }
-
-        /// <summary>
-        /// 计算单注奖金 (赔率乘积 * 2 * 舍入)
-        /// </summary>
-        public static decimal CalculateSingleBetPrize(List<decimal> oddsInBet)
-        {
-            if (oddsInBet == null || oddsInBet.Count == 0) return 0;
-            decimal product = 1.0m;
-            foreach (var odd in oddsInBet) product *= odd;
-            return RoundPrize(BASE_STAKE * product);
-        }
-
-        private const decimal BASE_STAKE = 2.0m;
-
-        /// <summary>
-        /// 竞彩官方奖金舍入规则：保留两位小数，四舍六入五成双
-        /// </summary>
-        public static decimal RoundPrize(decimal value)
-        {
-            decimal shifted = value * 1000;
-            long intPart = (long)Math.Floor(shifted);
-            int thirdDigit = (int)(intPart % 10);
-            decimal truncated = Math.Floor(value * 100) / 100;
-
-            if (thirdDigit < 5) return truncated;
-            if (thirdDigit > 5) return truncated + 0.01m;
-
-            int secondDigit = (int)(Math.Floor(value * 100) % 10);
-            return (secondDigit % 2 == 0) ? truncated : truncated + 0.01m;
-        }
-
-        /// <summary>
-        /// 递归获取组合 C(n, k)
-        /// </summary>
-        private static List<List<T>> GetCombinations<T>(List<T> list, int length)
-        {
-            var result = new List<List<T>>();
-            if (length == 0) { result.Add(new List<T>()); return result; }
-            for (int i = 0; i < list.Count; i++)
-            {
-                var remaining = list.Skip(i + 1).ToList();
-                var subCombinations = GetCombinations(remaining, length - 1);
-                foreach (var sub in subCombinations)
-                {
-                    var newCombo = new List<T> { list[i] };
-                    newCombo.AddRange(sub);
-                    result.Add(newCombo);
-                }
-            }
-            return result;
-        }
-
-        #endregion
-
-        #region 7. 网络请求：获取赛事数据与解析
+        #region 6. 网络请求：获取赛事数据与解析
 
         private async Task FetchMatchesAsync()
         {
@@ -1876,7 +1744,7 @@ namespace SporteryForFun
 
                 var json = await response.Content.ReadAsStringAsync();
                 using var doc = JsonDocument.Parse(json);
-                var matches = ParseMatches(doc.RootElement);
+                var matches = MatchDataService.ParseMatches(doc.RootElement);
                 matchListPanel.Controls.Clear();
 
                 if (matches.Count > 0)
@@ -1969,86 +1837,15 @@ namespace SporteryForFun
             finally
             {
                 // 【新增】触发后台空闲预加载，不阻塞前端
-                _ = Task.Run(() => PreloadStandingsCacheAsync());
+                _ = Task.Run(() => MatchDataService.PreloadStandingsCacheAsync(_allCards.Select(c => c.MatchData.LeagueAbbName)));
             }
         }
-
-        private List<MatchModel> ParseMatches(JsonElement element)
-        {
-            var results = new List<JsonElement>();
-            Walk(element, results);
-            var matches = new List<MatchModel>();
-            foreach (var m in results)
-            {
-                var model = new MatchModel
-                {
-                    MatchId = GetStr(m, "matchNumStr") ?? "",
-                    MatchNum = GetNumber(m, "matchNum") ?? "",
-                    LeagueAbbName = GetStr(m, "leagueAbbName") ?? "未知联赛",
-                    LeagueAllName = GetStr(m, "leagueAllName") ?? "未知联赛",
-                    BackColor = GetStr(m, "backColor") ?? "FF3333",
-                    HomeTeamName = GetStr(m, "homeTeamAllName") ?? "主队",
-                    AwayTeamName = GetStr(m, "awayTeamAllName") ?? "客队",
-                    HomeTeamAbbName = GetStr(m, "homeTeamAbbName") ?? "主队",
-                    AwayTeamAbbName = GetStr(m, "awayTeamAbbName") ?? "客队",
-                    HomeRank = GetStr(m, "homeRank") ?? "",
-                    AwayRank = GetStr(m, "awayRank") ?? "",
-                    MatchDate = GetStr(m, "matchDate") ?? "",
-                    MatchTime = GetStr(m, "matchTime") ?? ""
-                };
-                if (m.TryGetProperty("had", out var had))
-                {
-                    model.HadWin = GetStr(had, "h") ?? "-"; model.HadDraw = GetStr(had, "d") ?? "-"; model.HadLose = GetStr(had, "a") ?? "-";
-                }
-                if (m.TryGetProperty("hhad", out var hhad))
-                {
-                    model.GoalLine = GetStr(hhad, "goalLine") ?? "0"; model.HhadWin = GetStr(hhad, "h") ?? "-"; model.HhadDraw = GetStr(hhad, "d") ?? "-"; model.HhadLose = GetStr(hhad, "a") ?? "-";
-                }
-                if (m.TryGetProperty("poolList", out var poolList) && poolList.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var pool in poolList.EnumerateArray())
-                    {
-                        string poolCode = GetStr(pool, "poolCode");
-                        bool isSingle = (pool.TryGetProperty("bettingSingle", out var bs) && ((bs.ValueKind == JsonValueKind.Number && bs.GetInt32() == 1) || (bs.ValueKind == JsonValueKind.True))) ||
-                                        (pool.TryGetProperty("single", out var s) && ((s.ValueKind == JsonValueKind.Number && s.GetInt32() == 1) || (s.ValueKind == JsonValueKind.True)));
-                        if (poolCode == "HAD") model.HadIsSingle = isSingle;
-                        else if (poolCode == "HHAD") model.HhadIsSingle = isSingle;
-                    }
-                }
-                if (m.TryGetProperty("crs", out var crs)) // 假设比分数据在 crs 节点下
-                {
-                    // 具体字段名请用抓包工具（F12）查看实际返回的 JSON 结构
-                    // 这里假设字段为 homeScore / awayScore，也可能是最终的 crs 赔率键名
-                    if (crs.TryGetProperty("homeScore", out var hs) && hs.ValueKind == JsonValueKind.Number)
-                        model.HomeScore = hs.GetInt32();
-                    if (crs.TryGetProperty("awayScore", out var aws) && aws.ValueKind == JsonValueKind.Number)
-                        model.AwayScore = aws.GetInt32();
-                }
-                matches.Add(model);
-            }
-            return matches.OrderBy(x => x.MatchNum).ToList();
-        }
-
-        private void Walk(JsonElement element, List<JsonElement> results)
-        {
-            if (element.ValueKind == JsonValueKind.Object)
-            {
-                var hasMatchNum = element.TryGetProperty("matchNum", out _);
-                var hasTeam = element.TryGetProperty("homeTeamAllName", out _) || element.TryGetProperty("awayTeamAllName", out _);
-                if (hasMatchNum && hasTeam) { results.Add(element.Clone()); return; }
-                foreach (var prop in element.EnumerateObject()) Walk(prop.Value, results);
-            }
-            else if (element.ValueKind == JsonValueKind.Array) foreach (var item in element.EnumerateArray()) Walk(item, results);
-        }
-
-        private string GetStr(JsonElement element, string propName) => element.TryGetProperty(propName, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-        private string GetNumber(JsonElement element, string propName) => element.TryGetProperty(propName, out var v) && v.ValueKind == JsonValueKind.Number ? v.ToString() : null;
 
         private void Card_OnSelectionChanged(object sender, MatchModel match) => UpdateBottomPanel();
 
         #endregion
 
-        #region 8. AI 网页交互 (DeepSeek, 文心, 豆包, Kimi)
+        #region 7. AI 网页交互 (DeepSeek, 文心, 豆包, Kimi)
 
         // 默认的 AI 提示词模板
         private const string DefaultPromptTemplate = "请根据最新的数据分析一下北京时间{dateStr}的{LeagueAllName}比赛，{HomeTeamName}对战{AwayTeamName}。请分析一下双方球队球员总价、球队战力、可能的比赛走势，以及各个平台预测的可能比分。";
@@ -2263,7 +2060,7 @@ namespace SporteryForFun
             string template = string.IsNullOrEmpty(GetPromptTemplate().TemplateText) ? DefaultPromptTemplate : GetPromptTemplate().TemplateText;
 
             // ================= 2. 准备替换的参数 =================
-            string dateStr = GetChineseDate(match.MatchDate); // 格式如：12月04日 周五
+            string dateStr = AiWebPlatform.GetChineseDate(match.MatchDate); // 格式如：12月04日 周五
 
             // ================= 3. 执行参数替换 =================
             // 使用链式 Replace，将大括号内的占位符替换为真实数据
@@ -2316,10 +2113,10 @@ namespace SporteryForFun
             string safePrompt = JsonSerializer.Serialize(prompt);
             string platformJs = platform switch
             {
-                AIPlatform.DeepSeek => GetDeepSeekJs(safePrompt),
-                AIPlatform.Kimi => GetKimiJs(safePrompt),
-                AIPlatform.Doubao => GetDoubaoJs(safePrompt),
-                AIPlatform.Wenxin => GetWenxinJs(safePrompt),
+                AIPlatform.DeepSeek => AiWebPlatform.GetDeepSeekJs(safePrompt),
+                AIPlatform.Kimi => AiWebPlatform.GetKimiJs(safePrompt),
+                AIPlatform.Doubao => AiWebPlatform.GetDoubaoJs(safePrompt),
+                AIPlatform.Wenxin => AiWebPlatform.GetWenxinJs(safePrompt),
                 _ => ""
             };
             if (!string.IsNullOrEmpty(platformJs))
@@ -2330,39 +2127,9 @@ namespace SporteryForFun
 
         private ToolStripButton CreateAITabButton(string text, AIPlatform platform)
         {
-            var btn = new ToolStripButton(text) { DisplayStyle = ToolStripItemDisplayStyle.ImageAndText, Font = new Font("微软雅黑", 10F), Padding = new Padding(8, 0, 8, 0), CheckOnClick = false, Tag = platform, TextImageRelation = TextImageRelation.ImageBeforeText, ImageAlign = ContentAlignment.MiddleLeft, TextAlign = ContentAlignment.MiddleRight, Image = GetPlatformIcon(platform) };
+            var btn = new ToolStripButton(text) { DisplayStyle = ToolStripItemDisplayStyle.ImageAndText, Font = new Font("微软雅黑", 10F), Padding = new Padding(8, 0, 8, 0), CheckOnClick = false, Tag = platform, TextImageRelation = TextImageRelation.ImageBeforeText, ImageAlign = ContentAlignment.MiddleLeft, TextAlign = ContentAlignment.MiddleRight, Image = AiWebPlatform.GetPlatformIcon(platform) };
             btn.Click += (s, e) => SwitchAIPlatform(platform);
             return btn;
-        }
-
-        private Image GetPlatformIcon(AIPlatform platform)
-        {
-            string fileName = platform switch { AIPlatform.DeepSeek => "deepseek.png", AIPlatform.Kimi => "kimi.png", AIPlatform.Doubao => "doubao.png", AIPlatform.Wenxin => "wenxin.png", _ => "" };
-            if (File.Exists(fileName)) { try { return Image.FromFile(fileName); } catch { } }
-
-            Bitmap bmp = new Bitmap(20, 20);
-            using (Graphics g = Graphics.FromImage(bmp))
-            {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                Color bgColor; string letter;
-                switch (platform)
-                {
-                    case AIPlatform.DeepSeek: bgColor = Color.FromArgb(0, 102, 204); letter = "D"; break;
-                    case AIPlatform.Kimi: bgColor = Color.FromArgb(0, 0, 0); letter = "K"; break;
-                    case AIPlatform.Doubao: bgColor = Color.FromArgb(48, 119, 255); letter = "豆"; break;
-                    case AIPlatform.Wenxin: bgColor = Color.FromArgb(41, 98, 255); letter = "文"; break;
-                    default: bgColor = Color.Gray; letter = "?"; break;
-                }
-                using (Brush b = new SolidBrush(bgColor)) g.FillEllipse(b, 0, 0, 19, 19);
-                using (Font f = new Font("Arial", 11F, FontStyle.Bold))
-                using (Brush textBrush = new SolidBrush(Color.White))
-                {
-                    SizeF textSize = g.MeasureString(letter, f);
-                    g.DrawString(letter, f, textBrush, (20 - textSize.Width) / 2, (20 - textSize.Height) / 2 + 1);
-                }
-            }
-            return bmp;
         }
 
         private void SwitchAIPlatform(AIPlatform platform)
@@ -2395,666 +2162,7 @@ namespace SporteryForFun
             webView.CoreWebView2?.Navigate(targetUrl);
         }
 
-        private string GetChineseDate(string dateStr)
-        {
-            // 尝试解析官方返回的日期字符串（如 "2026-12-04"）
-            if (!DateTime.TryParse(dateStr, out var date)) return dateStr;
-            string[] weekDays = { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
-            // 【修改点】在返回的字符串前面加上年份和空格
-            return $"{date.Year}年{date.Month}月{date.Day}日{weekDays[(int)date.DayOfWeek]}";
-        }
-
-        // ---------- 各大平台网页自动发消息的 JS 脚本 ----------
-        private string GetDeepSeekJs(string safePrompt) => $@"(function() {{
-            const textarea = document.querySelector('#chat-input') || document.querySelector('textarea');
-            if (!textarea) return 'no-input';
-            textarea.focus();
-            const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
-            nativeSetter.call(textarea, {safePrompt});
-            textarea.dispatchEvent(new Event('input', {{ bubbles: true }}));
-            textarea.dispatchEvent(new Event('change', {{ bubbles: true }}));
-            textarea.dispatchEvent(new KeyboardEvent('keyup', {{ key: 'a', bubbles: true }}));
-            let attempts = 0;
-            const timer = setInterval(() => {{
-                attempts++;
-                const sendBtn = document.querySelector('div[role=""button""][aria-label*=""发送""]') || document.querySelector('div[role=""button""][aria-label*=""Send""]') || document.querySelector('[data-testid=""send-button""]') || document.querySelector('button[type=""submit""]');
-                if (sendBtn && sendBtn.getAttribute('aria-disabled') !== 'true' && !sendBtn.disabled) {{ sendBtn.dispatchEvent(new MouseEvent('click', {{ bubbles: true, cancelable: true, view: window }})); clearInterval(timer); }}
-                else if (attempts > 10) {{ textarea.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }})); clearInterval(timer); }}
-            }}, 100);
-        }})();";
-
-        private string GetKimiJs(string safePrompt) => $@"(function() {{
-            const editor = document.querySelector('.chat-input-editor') || document.querySelector('[data-lexical-editor=""true""]') || document.querySelector('[contenteditable=""true""][role=""textbox""]') || document.querySelector('div[contenteditable=""true""]');
-            if (!editor) return 'no-input';
-            editor.focus();
-            document.execCommand('selectAll', false, null);
-            document.execCommand('insertText', false, {safePrompt});
-            let attempts = 0;
-            const timer = setInterval(() => {{
-                attempts++;
-                const sendBtn = document.querySelector('.chat-editor .send-button-container') || document.querySelector('button[aria-label=""发送""]') || document.querySelector('button[aria-label*=""Send""]') || document.querySelector('button[type=""submit""]') || document.querySelector('.send-button');
-                if (sendBtn && !sendBtn.disabled && sendBtn.getAttribute('aria-disabled') !== 'true') {{
-                    const rect = sendBtn.getBoundingClientRect();
-                    const eventOpts = {{ bubbles: true, cancelable: true, view: window, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }};
-                    sendBtn.dispatchEvent(new PointerEvent('pointerdown', eventOpts)); sendBtn.dispatchEvent(new MouseEvent('mousedown', eventOpts)); sendBtn.focus(); sendBtn.dispatchEvent(new PointerEvent('pointerup', eventOpts)); sendBtn.dispatchEvent(new MouseEvent('mouseup', eventOpts)); sendBtn.dispatchEvent(new MouseEvent('click', eventOpts));
-                    clearInterval(timer);
-                }} else if (attempts > 15) {{ editor.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }})); clearInterval(timer); }}
-            }}, 100);
-        }})();";
-
-        private string GetDoubaoJs(string safePrompt) => $@"(function() {{
-            const editor = document.querySelector('.tiptap.ProseMirror') || document.querySelector('div[contenteditable=""true""]') || document.querySelector('textarea[data-testid=""chat_input_input""]') || document.querySelector('textarea');
-            if (!editor) return 'no-input';
-            editor.focus();
-            if (editor.tagName === 'TEXTAREA') {{
-                const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
-                nativeSetter.call(editor, {safePrompt});
-                editor.dispatchEvent(new Event('input', {{ bubbles: true }})); editor.dispatchEvent(new Event('change', {{ bubbles: true }}));
-            }} else {{
-                document.execCommand('selectAll', false, null); document.execCommand('insertText', false, {safePrompt});
-                editor.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: {safePrompt} }}));
-            }}
-            let attempts = 0;
-            const timer = setInterval(() => {{
-                attempts++;
-                const sendBtn = document.querySelector('button[data-testid=""chat_input_send_button""]') || document.querySelector('button[type=""submit""]') || document.querySelector('button:has(svg)');
-                if (sendBtn && !sendBtn.disabled && sendBtn.getAttribute('aria-disabled') !== 'true') {{
-                    const rect = sendBtn.getBoundingClientRect();
-                    const eventOpts = {{ bubbles: true, cancelable: true, view: window, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }};
-                    sendBtn.dispatchEvent(new PointerEvent('pointerdown', eventOpts)); sendBtn.dispatchEvent(new MouseEvent('mousedown', eventOpts)); sendBtn.focus(); sendBtn.dispatchEvent(new PointerEvent('pointerup', eventOpts)); sendBtn.dispatchEvent(new MouseEvent('mouseup', eventOpts)); sendBtn.dispatchEvent(new MouseEvent('click', eventOpts));
-                    clearInterval(timer);
-                }} else if (attempts > 15) {{ editor.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }})); clearInterval(timer); }}
-            }}, 100);
-        }})();";
-
-        private string GetWenxinJs(string safePrompt) => $@"(function() {{
-            const input = document.querySelector('#chat-textarea') || document.querySelector('textarea') || document.querySelector('[contenteditable=""true""]');
-            if (!input) return 'no-input';
-            input.focus();
-            if (input.tagName === 'TEXTAREA' || input.tagName === 'INPUT') {{
-                const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
-                nativeSetter.call(input, {safePrompt});
-                input.dispatchEvent(new Event('input', {{ bubbles: true }})); input.dispatchEvent(new Event('change', {{ bubbles: true }}));
-            }} else {{
-                document.execCommand('selectAll', false, null); document.execCommand('insertText', false, {safePrompt});
-                input.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: {safePrompt} }}));
-                input.dispatchEvent(new Event('blur', {{ bubbles: true }}));
-            }}
-            let attempts = 0;
-            const timer = setInterval(() => {{
-                attempts++;
-                const sendBtn = document.querySelector('#chat-submit-button') || document.querySelector('button[class*=""send""]') || document.querySelector('button.absolute.p-1') || document.querySelector('div[class*=""send-btn""]');
-                if (sendBtn && !sendBtn.disabled && sendBtn.getAttribute('aria-disabled') !== 'true') {{
-                    const rect = sendBtn.getBoundingClientRect();
-                    const eventOpts = {{ bubbles: true, cancelable: true, view: window, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }};
-                    sendBtn.dispatchEvent(new PointerEvent('pointerdown', eventOpts)); sendBtn.dispatchEvent(new MouseEvent('mousedown', eventOpts)); sendBtn.focus(); sendBtn.dispatchEvent(new PointerEvent('pointerup', eventOpts)); sendBtn.dispatchEvent(new MouseEvent('mouseup', eventOpts)); sendBtn.dispatchEvent(new MouseEvent('click', eventOpts));
-                    clearInterval(timer);
-                }} else if (attempts > 15) {{ input.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }})); clearInterval(timer); }}
-            }}, 100);
-        }})();";
-
         #endregion
-
-        /// <summary>
-        /// 尝试获取比赛实时/完赛比分并填入。
-        /// </summary>
-        /// <param name="useCache">是否允许使用本地缓存的当日赛程数据；后台定时刷新时必须传 false 才能取到最新比分。</param>
-        private async Task FetchScoresForCurrentRecordAsync(HistoryModel record, bool useCache = true)
-        {
-            if (record?.matchModels == null || record.matchModels.Count == 0) return;
-
-            // 增加 User-Agent，防止被接口拦截
-            if (!_scoreHttpClient.DefaultRequestHeaders.Contains("User-Agent"))
-            {
-                _scoreHttpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
-            }
-
-            try
-            {
-                // 提取所有需要的比赛日期 (yyyy-MM-dd)
-                var dates = record.matchModels
-                    .Where(m => !string.IsNullOrEmpty(m.MatchDate) && DateTime.TryParse(m.MatchDate, out _))
-                    .Select(m => DateTime.Parse(m.MatchDate).ToString("yyyy-MM-dd"))
-                    .Distinct()
-                    .ToList();
-
-                foreach (var date in dates)
-                {
-                    string json;
-                    // 先查缓存
-                    if (useCache && _dailyJsonCache.TryGetValue(date, out var cachedJson))
-                    {
-                        json = cachedJson;
-                    }
-                    else
-                    {
-                        string url = $"https://bifen4pc.qiumibao.com/json/{date}/list.htm";
-                        json = await _scoreHttpClient.GetStringAsync(url);
-                        _dailyJsonCache[date] = json; // 写入缓存（自动刷新时不会命中，保证每次都取最新）
-                    }
-
-                    using var doc = JsonDocument.Parse(json);
-                    if (!doc.RootElement.TryGetProperty("list", out var listElem) || listElem.ValueKind != JsonValueKind.Array)
-                        continue;
-
-                    // 遍历返回的比赛
-                    foreach (var matchElem in listElem.EnumerateArray())
-                    {
-                        // 只处理足球
-                        if (matchElem.TryGetProperty("type", out var type) && type.GetString() != "football") continue;
-
-                        string thirdHome = matchElem.GetProperty("home_team").GetString() ?? "";
-                        string thirdVisit = matchElem.GetProperty("visit_team").GetString() ?? "";
-
-                        string homeScoreStr = matchElem.GetProperty("home_score").GetString() ?? "";
-                        string visitScoreStr = matchElem.GetProperty("visit_score").GetString() ?? "";
-                        string period = matchElem.GetProperty("period_cn").GetString() ?? "";
-
-                        // 如果有比分，才进行匹配
-                        if (string.IsNullOrEmpty(homeScoreStr) || string.IsNullOrEmpty(visitScoreStr)) continue;
-
-                        // 尝试在本地记录中寻找队名匹配的项
-                        var matchedModel = record.matchModels.FirstOrDefault(m =>
-                        {
-                            // 宽松匹配：去除空格，互相包含即视为同一支队（适应“曼城”与“曼彻斯特城”等情况）
-                            string localHome = m.HomeTeamName?.Trim() ?? "";
-                            string localAway = m.AwayTeamName?.Trim() ?? "";
-
-                            return IsTeamMatch(localHome, thirdHome) && IsTeamMatch(localAway, thirdVisit);
-                        });
-
-                        if (matchedModel != null)
-                        {
-                            //  覆盖本地比分
-                            if (int.TryParse(homeScoreStr, out int hScore) && int.TryParse(visitScoreStr, out int vScore))
-                            {
-                                matchedModel.HomeScore = hScore;
-                                matchedModel.AwayScore = vScore;
-
-                                var passMinutes = "";
-                                // 3) 只有纯数字才接受
-                                if (int.TryParse(period, NumberStyles.None, CultureInfo.InvariantCulture, out int minutes)
-                                    && minutes >= 0)
-                                {
-                                    passMinutes = minutes.ToString(CultureInfo.InvariantCulture) + "\u2032";
-                                }
-                                matchedModel.Period = string.IsNullOrEmpty(passMinutes) ? period : passMinutes;
-                            }
-                        }
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"获取比分失败: {ex.Message}");
-            }
-        }
-
-        // 防止重复触发后台预加载的标志位
-        private bool _isPreloadingStandings = false;
-
-        /// <summary>
-        /// 【新增】后台空闲时，预加载所有涉及联赛的积分榜数据
-        /// </summary>
-        private async Task PreloadStandingsCacheAsync()
-        {
-            if (_isPreloadingStandings) return;
-            _isPreloadingStandings = true;
-
-            try
-            {
-                // 获取当前列表中所有不重复的联赛名称
-                var leagues = _allCards
-                    .Select(c => c.MatchData.LeagueAbbName)
-                    .Where(l => !string.IsNullOrEmpty(l))
-                    .Distinct()
-                    .ToList();
-
-                foreach (var league in leagues)
-                {
-                    // 如果缓存里已经有这个联赛的数据，说明已经加载过（或刚刚点过），直接跳过
-                    if (_standingsDataCache.ContainsKey(league)) continue;
-
-                    // 纯网络拉取，不碰 UI
-                    var standingsData = await FetchStandingsDataFromApiAsync(league);
-                    if (standingsData != null && standingsData.Count > 0)
-                    {
-                        _standingsDataCache[league] = standingsData;
-                    }
-
-                    // 【关键】每次请求后停顿 1.5 秒，防止频繁请求被球小策 API 限流，也避免瞬间占用大量网络带宽
-                    await Task.Delay(1500);
-                }
-            }
-            catch (Exception ex)
-            {
-                // 后台预加载失败静默处理，不影响用户
-                System.Diagnostics.Debug.WriteLine($"后台预加载积分榜失败: {ex.Message}");
-            }
-            finally
-            {
-                _isPreloadingStandings = false;
-            }
-        }
-
-        /// <summary>
-        /// 【新增】纯粹从 API 拉取积分榜数据的逻辑（不包含任何 UI 操作）
-        /// </summary>
-        private async Task<List<QiuXiaoCeTeamStanding>> FetchStandingsDataFromApiAsync(string leagueName)
-        {
-            try
-            {
-                // 1. 查联赛ID
-                int leagueId;
-                if (_leagueIdCache.TryGetValue(leagueName, out int cachedId))
-                {
-                    leagueId = cachedId;
-                }
-                else
-                {
-                    string url1 = $"https://www.qiuxiaoce.com/wp-json/abv2-creator/v1/leagues?q={Uri.EscapeDataString(leagueName)}";
-                    string json1 = await _scoreHttpClient.GetStringAsync(url1);
-                    var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-                    var resp1 = JsonSerializer.Deserialize<QiuXiaoCeLeagueResponse>(json1, options);
-
-                    if (resp1?.data == null || resp1.data.Count == 0) return null;
-
-                    leagueId = resp1.data[0].league_id;
-                    _leagueIdCache[leagueName] = leagueId;
-                }
-
-                // 2. 获取积分榜
-                string url2 = $"https://www.qiuxiaoce.com/wp-json/abv2-creator/v1/standings?league_id={leagueId}";
-                string json2 = await _scoreHttpClient.GetStringAsync(url2);
-                var options2 = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-                var resp2 = JsonSerializer.Deserialize<QiuXiaoCeStandingsResponse>(json2, options2);
-
-                return resp2?.data;
-            }
-            catch
-            {
-                return null; // 网络失败静默返回 null
-            }
-        }
-
-        /// <summary>
-        /// 队名匹配辅助方法（处理简繁体、后缀差异，如“队”、“FC”）
-        /// </summary>
-        private bool IsTeamMatch(string localName, string thirdName)
-        {
-            if (string.IsNullOrEmpty(localName) || string.IsNullOrEmpty(thirdName)) return false;
-            if (localName == thirdName) return true;
-
-            // 去除常见干扰后缀
-            string cleanLocal = localName.Replace("队", "").Replace("FC", "").Replace(" ", "").Replace("日尔曼", "日耳曼");
-            string cleanThird = thirdName.Replace("队", "").Replace("FC", "").Replace(" ", "").Replace("日尔曼", "日耳曼");
-
-            if (cleanLocal.Equals("莱比锡红牛") || cleanThird.Equals("RB莱比锡") && cleanThird.Equals("莱比锡红牛") || cleanThird.Equals("RB莱比锡"))
-                return true;
-            if (cleanLocal.Equals("曼彻斯特联") || cleanThird.Equals("曼联") && cleanThird.Equals("曼彻斯特联") || cleanThird.Equals("曼联"))
-                return true;
-
-            return cleanLocal.Contains(cleanThird) || cleanThird.Contains(cleanLocal);
-        }
-
-        /// <summary>
-        /// 导入截图并半自动解析
-        /// </summary>
-        private void ImportHistoryFromImage()
-        {
-            using (OpenFileDialog ofd = new OpenFileDialog { Filter = "图片文件|*.jpg;*.jpeg;*.png;*.bmp" })
-            {
-                if (ofd.ShowDialog() != DialogResult.OK) return;
-
-                // 这里为了演示，我们直接弹出文本框让用户粘贴/修改 OCR 结果。
-                // 在实际应用中，你可以在这里调用百度 OCR SDK，把 ofd.FileName 传进去，把结果展示在弹窗里。
-
-                using (var form = new Form())
-                {
-                    form.Text = "OCR 识别结果纠错与解析";
-                    form.Size = new Size(750, 900);
-                    form.StartPosition = FormStartPosition.CenterParent;
-                    form.FormBorderStyle = FormBorderStyle.FixedDialog;
-                    form.MaximizeBox = false;
-                    form.MinimizeBox = false;
-                    form.BackColor = Color.White;
-
-                    Label lblTip = new Label
-                    {
-                        Text = "请核对并修改下方识别出的文本（保持基本格式）。\n提示：在对应的赔率前面加上星号(*)可标记为“已选中”，例如：胜 1.71 平 *3.68 负 3.55",
-                        Dock = DockStyle.Top,
-                        Height = 45,
-                        TextAlign = ContentAlignment.MiddleLeft,
-                        Padding = new Padding(10, 0, 0, 0),
-                        ForeColor = Color.DimGray
-                    };
-
-                    TextBox txtOcr = new TextBox
-                    {
-                        Multiline = true,
-                        Dock = DockStyle.Fill,
-                        ScrollBars = ScrollBars.Both,
-                        Font = new Font("微软雅黑", 12F),
-                        WordWrap = true,
-                        Text = CleanRawOcrText(OcrHelper.RecognizeText(ofd.FileName).Replace("\r\n", "\n").Replace("\n", Environment.NewLine)) // 模拟从图片获取的文本
-                    };
-
-                    Panel bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 60, BackColor = Color.FromArgb(245, 245, 245) };
-                    bottomPanel.Paint += (s, e) => e.Graphics.DrawLine(new Pen(Color.LightGray), 0, 0, bottomPanel.Width, 0);
-
-                    Button btnParse = new Button
-                    {
-                        Text = "解析并保存",
-                        Dock = DockStyle.Right,
-                        Width = 120,
-                        BackColor = Color.Blue,
-                        ForeColor = Color.White,
-                        Font = new Font("微软雅黑", 11F, FontStyle.Bold),
-                        FlatStyle = FlatStyle.Flat,
-                        Cursor = Cursors.Hand
-                    };
-                    btnParse.FlatAppearance.BorderSize = 0;
-
-                    btnParse.Click += (s, e) =>
-                    {
-                        try
-                        {
-                            var history = ParseOcrText(txtOcr.Text);
-                            if (history == null || history.matchModels.Count == 0)
-                            {
-                                MessageBox.Show("未能解析出有效比赛数据，请检查格式。", "解析失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                                return;
-                            }
-
-                            // 保存到数据库
-                            long newId = ModelDbHelper<HistoryModel>.Add(history);
-                            history.Id = newId;
-                            form.DialogResult = DialogResult.OK;
-                            form.Close();
-
-                            // 刷新列表并显示（此处不立即取比分；随后显示明细时会按“进行中”条件启动周期更新）
-                            ShowRecordsList(false);
-                            _currentDetailRecord = history;
-                            ShowRecordDetail(history);
-                        }
-                        catch (Exception ex)
-                        {
-                            MessageBox.Show($"解析异常: {ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        }
-                    };
-
-                    Button btnCancel = new Button
-                    {
-                        Text = "取消",
-                        Dock = DockStyle.Right,
-                        Width = 100,
-                        FlatStyle = FlatStyle.Flat,
-                        Font = new Font("微软雅黑", 11F),
-                        Cursor = Cursors.Hand
-                    };
-                    btnCancel.FlatAppearance.BorderColor = Color.LightGray;
-                    btnCancel.Click += (s, e) => { form.DialogResult = DialogResult.Cancel; form.Close(); };
-
-                    bottomPanel.Controls.Add(btnParse);
-                    bottomPanel.Controls.Add(btnCancel);
-
-                    form.Controls.Add(txtOcr);
-                    form.Controls.Add(bottomPanel);
-                    form.Controls.Add(lblTip);
-
-                    form.ShowDialog(this);
-                }
-            }
-        }
-
-        /// <summary>
-        /// 解析 OCR 文本生成 HistoryModel
-        /// </summary>
-        private HistoryModel ParseOcrText(string text)
-        {
-            var history = new HistoryModel { SavedTime = DateTime.Now, IsFinal = false };
-
-            // ================= 1. 解析全局信息 =================
-            // 倍数：如 "10倍"
-            var matchMult = Regex.Match(text, @"(\d+)\s*倍");
-            if (matchMult.Success) history.CurrentMultiplier = int.Parse(matchMult.Groups[1].Value);
-
-            // 金额：如 "共80元" 或 "花费80元"
-            var matchCost = Regex.Match(text, @"(?:共|花费)\s*(\d+(?:\.\d+)?)\s*元");
-            if (matchCost.Success) history.CostMoney = decimal.Parse(matchCost.Groups[1].Value);
-
-            // 过关方式：如 "4串1"
-            var matchPass = Regex.Match(text, @"(\d+串\d+)");
-            if (matchPass.Success) history.CurrentPassType = matchPass.Groups[1].Value;
-
-            // 预计开奖时间：如 "预计 12-04 06:00 开奖" -> 取前一天作为保存时间
-            var matchDate = Regex.Match(text, @"预计\s*(\d{2})-(\d{2})");
-            if (matchDate.Success)
-            {
-                int month = int.Parse(matchDate.Groups[1].Value);
-                int day = int.Parse(matchDate.Groups[2].Value);
-                // 这里假设就是当年的，如果跨年可以额外加判断
-                history.SavedTime = new DateTime(DateTime.Now.Year, month, day).AddDays(-1).AddHours(12);
-            }
-
-            // ================= 2. 逐行解析比赛信息 =================
-            string[] lines = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            MatchModel currentMatch = null;
-
-            for (int i = 0; i < lines.Length; i++)
-            {
-                string line = lines[i].Trim();
-
-                // 【修复点 1】遇到 4 位纯数字的场次 ID 直接跳过，绝不把它当成联赛名
-                if (Regex.IsMatch(line, @"^\d{4}$"))
-                {
-                    continue;
-                }
-
-                // 识别比赛基本信息: (主) 阿德莱德 1:2 巴吞联 (客)
-                var matchTeam = Regex.Match(line, @"\(\s*主\s*\)\s*(\S+)\s*(\d+)\s*:\s*(\d+)\s*(\S+)\s*\(\s*客\s*\)");
-                if (matchTeam.Success)
-                {
-                    // 向上找最近的一行 4 位数字作为场次编号
-                    string matchNum = "";
-                    for (int k = i - 1; k >= 0 && k >= i - 3; k--)
-                    {
-                        var numMatch = Regex.Match(lines[k].Trim(), @"^\d{4}$");
-                        if (numMatch.Success) { matchNum = numMatch.Value; break; }
-                    }
-
-                    currentMatch = new MatchModel
-                    {
-                        MatchNum = matchNum,
-                        HomeTeamAbbName = matchTeam.Groups[1].Value,
-                        HomeScore = int.Parse(matchTeam.Groups[2].Value),
-                        AwayScore = int.Parse(matchTeam.Groups[3].Value),
-                        AwayTeamAbbName = matchTeam.Groups[4].Value,
-                        MatchDate = history.SavedTime.AddDays(1).ToString("yyyy-MM-dd"),
-                        GoalLine = "0" // 默认让球为0，后续如果读到让球数会覆盖
-                    };
-                    history.matchModels.Add(currentMatch);
-                    continue;
-                }
-
-                // 如果已经定位到某场比赛，解析其联赛名、让球数及赔率
-                if (currentMatch != null)
-                {
-                    // 1. 解析让球数 (独占一行，如 "+1", "-1", "-2")
-                    if (Regex.IsMatch(line, @"^[+-]\d+$"))
-                    {
-                        currentMatch.GoalLine = line;
-                        continue;
-                    }
-
-                    // 【修复点 2】解析联赛名：加上了 !Regex.IsMatch(line, @"^\d+$")，绝不让纯数字成为联赛名
-                    if (!line.Contains("胜") && !line.Contains("平") && !line.Contains("负") &&
-                        !line.Contains("分析") && !line.Contains("保存") &&
-                        !Regex.IsMatch(line, @"^\d+$") && // 排除纯数字
-                        line.Length <= 6 && string.IsNullOrEmpty(currentMatch.LeagueAbbName)) // 防止覆盖
-                    {
-                        currentMatch.LeagueAbbName = line;
-                        continue;
-                    }
-
-                    // 3. 解析 HAD 赔率 (支持星号标记选中，如：胜 1.71 平 *3.68 负 3.55)
-                    var matchHad = Regex.Match(line, @"胜\s*(\*?)([\d\.]+)\s+平\s*(\*?)([\d\.]+)\s+负\s*(\*?)([\d\.]+)");
-                    if (matchHad.Success)
-                    {
-                        currentMatch.HadWin = matchHad.Groups[2].Value;
-                        currentMatch.HadDraw = matchHad.Groups[4].Value;
-                        currentMatch.HadLose = matchHad.Groups[6].Value;
-
-                        // 解析是否选中 (第1、3、5个括号捕获的是星号)
-                        if (matchHad.Groups[1].Value == "*") currentMatch.SelectedHad.Add("h");
-                        if (matchHad.Groups[3].Value == "*") currentMatch.SelectedHad.Add("d");
-                        if (matchHad.Groups[5].Value == "*") currentMatch.SelectedHad.Add("a");
-                        continue;
-                    }
-
-                    // 4. 解析 HHAD 赔率 (支持星号标记选中，如：让胜 1.77 让平 *3.42 让负 *3.56)
-                    var matchHhad = Regex.Match(line, @"让胜\s*(\*?)([\d\.]+)\s+让平\s*(\*?)([\d\.]+)\s+让负\s*(\*?)([\d\.]+)");
-                    if (matchHhad.Success)
-                    {
-                        currentMatch.HhadWin = matchHhad.Groups[2].Value;
-                        currentMatch.HhadDraw = matchHhad.Groups[4].Value;
-                        currentMatch.HhadLose = matchHhad.Groups[6].Value;
-
-                        // 解析是否选中
-                        if (matchHhad.Groups[1].Value == "*") currentMatch.SelectedHhad.Add("h");
-                        if (matchHhad.Groups[3].Value == "*") currentMatch.SelectedHhad.Add("d");
-                        if (matchHhad.Groups[5].Value == "*") currentMatch.SelectedHhad.Add("a");
-                        continue;
-                    }
-                }
-            }
-
-            // ================= 3. 自动计算理论最高奖金 =================
-            if (history.matchModels.Count > 0 && !string.IsNullOrEmpty(history.CurrentPassType))
-            {
-                try
-                {
-                    var summary = ComputeBetSummary(history.matchModels, history.CurrentPassType, history.CurrentMultiplier);
-                    history.MaxBonus = summary.maxBonus;
-
-                    // 如果全部输入了，计算出最终结果并保存
-                    List<MatchCardControl> cards = history.matchModels.Select(b => new MatchCardControl(b)).ToList();
-                    decimal prize = CalculateExactPrize(cards);
-                    history.FinalBonus = prize;
-                    history.ActualBonus = prize - history.CostMoney;
-                }
-                catch { /* 忽略计算异常 */ }
-            }
-
-            return history;
-        }
-
-        /// <summary>
-        /// 通用 OCR 文本清洗，将杂乱无章的原始识别结果转化为标准的竞彩记录格式
-        /// </summary>
-        private string CleanRawOcrText(string rawText)
-        {
-            var lines = rawText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            var sb = new StringBuilder();
-            bool inMatchSection = false;
-
-            foreach (var l in lines)
-            {
-                string line = l.Trim();
-                if (string.IsNullOrEmpty(line)) continue;
-
-                // 1. 提取头部核心信息（预计开奖、倍数、过关方式）
-                if (line.Contains("预计") && line.Contains("开奖"))
-                {
-                    sb.AppendLine(line);
-                    continue;
-                }
-                if (Regex.IsMatch(line, @"\d+倍") || line.Contains("串1"))
-                {
-                    sb.AppendLine(line);
-                    continue;
-                }
-
-                // 2. 识别比赛块的开头：以 4 位数字开头 (如 "4001 (主)...")
-                // 正则解释：^(4001) 捕获场次号，后面跟任意字符
-                var matchInfo = Regex.Match(line, @"^(\d{4})\s*(.*)$");
-                if (matchInfo.Success)
-                {
-                    inMatchSection = true;
-                    sb.AppendLine(); // 场次之间加一个空行
-                    sb.AppendLine(matchInfo.Groups[1].Value); // 单独打印场次编号 (4001)
-
-                    string restOfLine = matchInfo.Groups[2].Value.Trim();
-                    if (!string.IsNullOrEmpty(restOfLine))
-                    {
-                        sb.AppendLine(restOfLine); // 打印球队信息
-                    }
-                    continue;
-                }
-
-                // 3. 如果进入了比赛区域，开始处理联赛和赔率
-                if (inMatchSection)
-                {
-                    // 遇到结尾的无关文本，直接中断解析
-                    if (line.Contains("填写方案备注") || line.Contains("足球竞猜的是") || line.Contains("名丰"))
-                        break;
-
-                    // 清理多余的“分析”二字
-                    if (line.Contains("分析"))
-                    {
-                        line = line.Replace("分析", "").Trim();
-                    }
-
-                    // 判断是联赛名还是赔率
-                    if (!string.IsNullOrEmpty(line))
-                    {
-                        // 如果包含胜平负，则是赔率
-                        if (line.Contains("胜") || line.Contains("平") || line.Contains("负"))
-                        {
-                            sb.AppendLine(line);
-                        }
-                        // 否则就是联赛名（如：亚冠乙、英超）
-                        else if (line.Length <= 8)
-                        {
-                            sb.AppendLine(line);
-                        }
-                    }
-                }
-            }
-
-            return sb.ToString().Trim();
-        }
     }
 
-    // ================= 【新增】用于解析球小策 JSON 的实体类 =================
-    public class QiuXiaoCeLeagueResponse
-    {
-        public bool success { get; set; }
-        public List<QiuXiaoCeLeagueItem> data { get; set; }
-    }
-    public class QiuXiaoCeLeagueItem
-    {
-        public int league_id { get; set; }
-        public string name_zh { get; set; }
-        public string name_en { get; set; }
-    }
-
-    public class QiuXiaoCeStandingsResponse
-    {
-        public bool success { get; set; }
-        public List<QiuXiaoCeTeamStanding> data { get; set; }
-    }
-    public class QiuXiaoCeTeamStanding
-    {
-        public int rank { get; set; }
-        public string team_name { get; set; }
-        public int points { get; set; }
-        public int matches_played { get; set; }
-        public int wins { get; set; }
-        public int draws { get; set; }
-        public int losses { get; set; }
-        public int goals_for { get; set; }
-        public int goals_against { get; set; }
-        public int goals_diff { get; set; }
-    }
 }
