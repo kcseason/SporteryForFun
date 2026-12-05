@@ -5,6 +5,7 @@ namespace SporteryForFun
     using System.Collections.Generic;
     using System.Drawing;
     using System.Drawing.Drawing2D;
+    using System.Globalization;
     using System.IO;
     using System.Linq;
     using System.Net.Http;
@@ -66,6 +67,12 @@ namespace SporteryForFun
         private CheckBox chkRecordIsFinal;
         private HistoryModel _currentDetailRecord;
         private bool _isEditingRecord = false;
+
+        // ------ 右侧明细：后台自动获取比分（仅“进行中”的记录，每 1 分钟一次）------
+        private System.Windows.Forms.Timer _autoScoreTimer;
+        private bool _isAutoFetchingScores = false;
+        private HistoryModel _pendingImmediateTarget = null; // 上一次获取未结束期间被请求补刷的记录
+        private const int AutoScoreIntervalMs = 60000; // 自动获取比分的时间间隔：1 分钟
 
         // ------ 右侧：AI 与 资讯面板 ------
         private ToolStrip aiTabStrip;
@@ -225,6 +232,10 @@ namespace SporteryForFun
             }
 
             if (target == infoPanel || target == recordDetailPanel) target.BringToFront();
+
+            // 【修改】右侧面板切换后重新评估后台自动获取比分的运行条件：
+            // 切回 AI 分析或资讯面板时明细界面隐藏，定时更新会自动停止。
+            SyncAutoScoreTimer();
         }
 
         private void InitializeBottomPanel()
@@ -662,6 +673,12 @@ namespace SporteryForFun
         private async void MainForm_Load(object sender, EventArgs e)
         {
             splitContainer.SplitterDistance = 730;
+
+            // 【修改】不再在窗体加载时就启动后台定时器：只有打开“选号记录”页面、选中某条“进行中”的记录
+            // 并使右侧明细界面显示后，自动获取比分才有意义；启停统一交给 SyncAutoScoreTimer() 按需控制。
+            // 这里只保留窗口关闭时的兜底停止。
+            this.FormClosing += (s2, e2) => StopAutoScoreTimer();
+
             await FetchMatchesAsync();
         }
 
@@ -901,7 +918,9 @@ namespace SporteryForFun
 
         #region 4. 选号记录列表与数据统计 (包含筛选、统计看板)
 
-        private void ShowRecordsList()
+        // 【修改】triggerImmediateFetch：选中记录后是否立即获取一次比分；
+        // 后台自动刷新列表时传 false，避免重建时又触发一次“立即获取”造成背靠背的重复请求。
+        private void ShowRecordsList(bool triggerImmediateFetch = true)
         {
             if (_leftLayout != null) _leftLayout.Visible = false;
             if (recordsListPanel == null) return;
@@ -967,11 +986,32 @@ namespace SporteryForFun
             HistoryModel targetRecord = _currentDetailRecord != null ? records.FirstOrDefault(r => r.Id == _currentDetailRecord.Id) : null;
             if (targetRecord == null) targetRecord = records[0];
 
+            // 【修改】若右侧明细已经在显示这条记录（处于查看态，且本次不需要立即取比分），
+            // 则只更新左侧列表的选中高亮，不重建右侧明细，避免后台每分钟自动刷新时闪一次。
+            bool keepDetail = !triggerImmediateFetch
+                              && _currentDetailRecord != null
+                              && _currentDetailRecord.Id == targetRecord.Id
+                              && recordDetailPanel != null && recordDetailPanel.Visible
+                              && !_isEditingRecord;
+
             foreach (var rec in records)
             {
                 var row = CreateRecordRow(rec);
                 recordsListFlow.Controls.Add(row);
-                if (rec.Id == targetRecord.Id) SelectRecordRow(row, rec);
+                if (rec.Id == targetRecord.Id)
+                {
+                    if (keepDetail)
+                    {
+                        // 明细保持不变，只把选中高亮移到新生成的行上
+                        _selectedRecordRow = row;
+                        row.BackColor = Color.FromArgb(235, 245, 255);
+                        row.Invalidate();
+                    }
+                    else
+                    {
+                        SelectRecordRow(row, rec, triggerImmediateFetch);
+                    }
+                }
             }
 
             recordsListFlow.ResumeLayout();
@@ -1110,7 +1150,7 @@ namespace SporteryForFun
             return row;
         }
 
-        private void SelectRecordRow(Panel row, HistoryModel record)
+        private void SelectRecordRow(Panel row, HistoryModel record, bool fetchScoresImmediately = true)
         {
             // 取消之前的高亮
             if (_selectedRecordRow != null) { _selectedRecordRow.BackColor = Color.White; _selectedRecordRow.Invalidate(); }
@@ -1119,14 +1159,15 @@ namespace SporteryForFun
             row.BackColor = Color.FromArgb(235, 245, 255); // 浅蓝色背景
             row.Invalidate();
 
-            ShowRecordDetail(record);
+            // 【修改】选中记录并显示明细后立即获取一次最新比分（fetchScoresImmediately 控制），随后由定时器按 1 分钟周期更新
+            ShowRecordDetail(record, fetchScoresImmediately);
         }
 
         #endregion
 
         #region 5. 右侧选号记录明细 (查看、修改比分、保存、删除)
 
-        private void ShowRecordDetail(HistoryModel record)
+        private void ShowRecordDetail(HistoryModel record, bool fetchImmediately = false)
         {
             try
             {
@@ -1167,27 +1208,25 @@ namespace SporteryForFun
                 recordDetailSummaryPanel.PerformLayout();
 
                 SwitchRightPanel(recordDetailPanel);
+
+                // 【修改】只有“进行中”的记录才需要自动获取比分：选中记录后立刻取一次，
+                // 之后由定时器按 1 分钟周期更新；非“进行中”的记录则停止定时器。
+                SyncAutoScoreTimer(fetchImmediately);
             }
             catch (Exception ex) { MessageBox.Show($"显示记录失败: {ex.Message}", "错误"); }
         }
 
-        private async void BtnEditRecord_Click(object sender, EventArgs e)
+        private void BtnEditRecord_Click(object sender, EventArgs e)
         {
             if (_currentDetailRecord == null) return;
 
-            // 【新增】进入编辑前，自动拉取最新比分
-            btnEditRecord.Enabled = false;
-            btnEditRecord.Text = "获取中...";
-            this.Cursor = Cursors.WaitCursor;
-
-            await FetchScoresForCurrentRecordAsync(_currentDetailRecord);
-
-            btnEditRecord.Enabled = true;
-            btnEditRecord.Text = "修改";
-            this.Cursor = Cursors.Default;
-
-            // 然后再进入编辑模式，此时 UI 会绑定刚才拉取到的最新数据
+            // 【修改】点击“修改”后不再自动获取比分，只做单纯的编辑操作；
+            // 进入编辑模式后，后台定时器会因 _isEditingRecord = true 自动暂停获取。
             _isEditingRecord = true;
+
+            // 【修改】进入修改模式后停止后台自动获取比分，只做单纯的编辑
+            SyncAutoScoreTimer();
+
             btnEditRecord.Visible = false;
             btnSaveRecord.Visible = true;
             btnCancelRecord.Visible = true;
@@ -1198,13 +1237,13 @@ namespace SporteryForFun
             {
                 if (ctrl is MatchCardControl card)
                 {
-                    // 【修复】调用卡片刷新方法，让刚刚拉取的比分显示出来
+                    // 刷新卡片显示并切换为可编辑状态（比分数据以当前记录为准）
                     card.RefreshData();
                     card.SetScoreEditable(true);
                 }
             }
 
-            // 重建汇总栏，使“正式”复选框进入可编辑状态，并同步刚拉取的比分状态
+            // 重建汇总栏，使“正式”复选框进入可编辑状态
             UpdateRecordDetailSummary(_currentDetailRecord);
         }
 
@@ -1225,7 +1264,7 @@ namespace SporteryForFun
                     ShowRecordDetail(_currentDetailRecord);
                 }
             }
-            if (recordsListPanel.Visible) ShowRecordsList();
+            if (recordsListPanel.Visible) ShowRecordsList(false);
         }
 
         private void BtnSaveRecord_Click(object sender, EventArgs e)
@@ -1260,7 +1299,7 @@ namespace SporteryForFun
 
                 ShowRecordDetail(_currentDetailRecord);
 
-                if (recordsListPanel.Visible) ShowRecordsList();
+                if (recordsListPanel.Visible) ShowRecordsList(false);
             }
             catch (Exception ex)
             {
@@ -1284,7 +1323,7 @@ namespace SporteryForFun
 
                 _currentDetailRecord = null;
 
-                if (recordsListPanel.Visible) ShowRecordsList();
+                if (recordsListPanel.Visible) ShowRecordsList(false);
                 else SwitchRightPanel(webView);
             }
             catch (Exception ex) { MessageBox.Show($"删除失败: {ex.Message}", "错误"); }
@@ -1392,6 +1431,191 @@ namespace SporteryForFun
 
             recordDetailSummaryPanel.ResumeLayout(false);
             recordDetailSummaryPanel.PerformLayout();
+        }
+
+        /// <summary>
+        /// 启动后台自动获取比分定时器（每 1 分钟触发一次）。
+        /// </summary>
+        private void StartAutoScoreTimer()
+        {
+            if (_autoScoreTimer == null)
+            {
+                _autoScoreTimer = new System.Windows.Forms.Timer { Interval = AutoScoreIntervalMs };
+                _autoScoreTimer.Tick += async (s, e) => await AutoFetchScoresIfNeededAsync();
+            }
+            _autoScoreTimer.Start();
+        }
+
+        /// <summary>
+        /// 停止后台自动获取比分定时器。
+        /// </summary>
+        private void StopAutoScoreTimer()
+        {
+            if (_autoScoreTimer != null) _autoScoreTimer.Stop();
+        }
+
+        /// <summary>
+        /// 判断当前是否具备“后台自动获取比分”的条件：
+        /// 左侧停留在“选号记录”页面 + 右侧明细界面正在显示 + 当前记录处于“进行中” + 未处于修改模式。
+        /// </summary>
+        private bool ShouldAutoFetchScores()
+        {
+            if (_isEditingRecord) return false;                                          // 修改模式下不自动获取
+            if (_currentDetailRecord == null) return false;                              // 当前没有选中的记录
+            if (recordsListPanel == null || !recordsListPanel.Visible) return false;     // 左侧已切离“选号记录”页面
+            if (recordDetailPanel == null || !recordDetailPanel.Visible) return false;   // 右侧明细界面未显示
+            if (!IsRecordInProgress(_currentDetailRecord)) return false;                 // 只处理“进行中”的记录
+            return true;
+        }
+
+        /// <summary>
+        /// 按需同步后台自动获取比分定时器的运行状态（统一入口）：
+        /// 满足条件才启动，不满足则彻底停止，避免在无关页面白白空跑。
+        /// </summary>
+        /// <param name="fetchImmediately">
+        /// 确认需要运行时是否立刻获取一次（例如刚选中某条记录）；立即获取之后仍由定时器按 1 分钟周期继续更新。
+        /// </param>
+        private void SyncAutoScoreTimer(bool fetchImmediately = false)
+        {
+            if (ShouldAutoFetchScores())
+            {
+                // 条件满足才启动（Start 会重新计时，保证“立即一次 + 之后每分钟”的节奏）
+                StartAutoScoreTimer();
+                if (fetchImmediately) TriggerAutoFetchNow();
+            }
+            else
+            {
+                // 切走页面、明细不再显示、记录已出结果或进入修改模式时，彻底停掉后台更新
+                StopAutoScoreTimer();
+            }
+        }
+
+        /// <summary>
+        /// 立即触发一次比分获取。若上一次获取尚未结束，则记下待补刷的记录，
+        /// 等它结束后再补一次，避免连续点击不同记录时“立即获取”被丢弃。
+        /// </summary>
+        private async void TriggerAutoFetchNow()
+        {
+            if (_isAutoFetchingScores)
+            {
+                _pendingImmediateTarget = _currentDetailRecord;
+                return;
+            }
+            await AutoFetchScoresIfNeededAsync();
+        }
+
+        /// <summary>
+        /// 判断记录是否仍处于“进行中”：与列表/明细的显示规则保持一致，即仍有场次未录入比分。
+        /// </summary>
+        private static bool IsRecordInProgress(HistoryModel record)
+        {
+            if (record?.matchModels == null || record.matchModels.Count == 0) return false;
+            return record.matchModels.Any(m => m.HomeScore == null || m.AwayScore == null);
+        }
+
+        /// <summary>
+        /// 定时器回调：仅当“右侧明细界面正在显示 + 当前记录处于进行中 + 未处于修改模式”时，
+        /// 自动获取最新比分、保存到数据库并刷新界面。
+        /// </summary>
+        private async Task AutoFetchScoresIfNeededAsync()
+        {
+            // 正在修改中，或上一次获取尚未结束，直接跳过
+            if (_isEditingRecord || _isAutoFetchingScores) return;
+
+            HistoryModel target = _currentDetailRecord;
+            if (target == null) return;
+
+            // 左侧必须停留在“选号记录”页面，且右侧明细界面处于显示状态（即该条选号记录正被选中查看）；
+            // 一旦切离该页面或明细界面不再显示，后台自动获取比分就失去意义。
+            if (recordsListPanel == null || !recordsListPanel.Visible) return;
+            if (recordDetailPanel == null || !recordDetailPanel.Visible) return;
+
+            // 只有“进行中”的记录才自动获取比分
+            if (!IsRecordInProgress(target)) return;
+
+            _isAutoFetchingScores = true;
+            try
+            {
+                // 获取前的比分快照，用于判断本次是否取到新数据
+                var before = target.matchModels.Select(m => (m.HomeScore, m.AwayScore, m.Period)).ToList(); // 【修改】把 Period 一并纳入快照，进程变化时也能刷新显示
+
+                // 自动获取时强制拉取最新数据（不使用本地当日缓存）
+                await FetchScoresForCurrentRecordAsync(target, useCache: false);
+
+                // 获取过程中界面状态可能已变化（切换面板、进入修改模式或换了记录），需重新确认
+                if (_isEditingRecord || _currentDetailRecord != target) return;
+                if (recordDetailPanel == null || !recordDetailPanel.Visible) return;
+
+                var after = target.matchModels.Select(m => (m.HomeScore, m.AwayScore, m.Period)).ToList();
+                if (before.SequenceEqual(after)) return; // 比分没有变化，无需保存与刷新
+
+                // 若比分已全部取到，按与手动“保存”相同的规则结算奖金，使状态自动由“进行中”变为“已中奖/未中奖”
+                bool allEntered = target.matchModels != null && target.matchModels.Count > 0
+                                  && target.matchModels.All(m => m.HomeScore != null && m.AwayScore != null);
+                if (allEntered)
+                {
+                    decimal prize = CalculateExactPrize(recordDetailCardsFlow.Controls.OfType<MatchCardControl>().ToList());
+                    target.FinalBonus = prize;
+                    target.ActualBonus = prize - target.CostMoney;
+                }
+
+                // 保存到数据库
+                try
+                {
+                    using (var db = new DatabaseHelper<HistoryModel>(DbPath))
+                    {
+                        db.Update(target);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"自动保存比分失败: {ex.Message}");
+                }
+
+                // 刷新右侧明细界面的卡片比分与顶部汇总栏
+                RefreshRecordDetailView(target);
+
+                // 左侧列表若可见，同步刷新（状态与统计一并更新）；
+                // 这里属于后台自动刷新，传 false 避免重建列表时又触发一次“立即获取”。
+                if (recordsListPanel != null && recordsListPanel.Visible) ShowRecordsList(false);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"后台自动获取比分失败: {ex.Message}");
+            }
+            finally
+            {
+                _isAutoFetchingScores = false;
+
+                // 【修改】本次更新后重新核对条件：若记录已出结果、明细已隐藏或已进入修改模式，则停止定时器
+                // （条件仍满足时不重启，以免打乱 1 分钟的计时节奏）
+                if (!ShouldAutoFetchScores()) StopAutoScoreTimer();
+
+                // 若在本次获取期间用户又选中了另一条“进行中”的记录，则补一次立即获取，
+                // 避免“点击记录立即刷新”的请求被上一次尚未完成的获取吞掉。
+                var pending = _pendingImmediateTarget;
+                _pendingImmediateTarget = null;
+                if (pending != null && pending == _currentDetailRecord && ShouldAutoFetchScores())
+                {
+                    TriggerAutoFetchNow();
+                }
+            }
+        }
+
+        /// <summary>
+        /// 仅刷新右侧明细界面的卡片比分与顶部汇总栏，不重建卡片、不改变编辑状态。
+        /// </summary>
+        private void RefreshRecordDetailView(HistoryModel record)
+        {
+            foreach (Control ctrl in recordDetailCardsFlow.Controls)
+            {
+                if (ctrl is MatchCardControl card)
+                {
+                    card.RefreshData();
+                }
+            }
+            // 【修改】比分/进程更新后，按记录当前状态统一刷新主队之后的 Period 显示
+            UpdateRecordDetailSummary(record);
         }
 
         #endregion
@@ -2274,7 +2498,8 @@ namespace SporteryForFun
         /// <summary>
         /// 尝试获取比赛实时/完赛比分并填入。
         /// </summary>
-        private async Task FetchScoresForCurrentRecordAsync(HistoryModel record)
+        /// <param name="useCache">是否允许使用本地缓存的当日赛程数据；后台定时刷新时必须传 false 才能取到最新比分。</param>
+        private async Task FetchScoresForCurrentRecordAsync(HistoryModel record, bool useCache = true)
         {
             if (record?.matchModels == null || record.matchModels.Count == 0) return;
 
@@ -2297,7 +2522,7 @@ namespace SporteryForFun
                 {
                     string json;
                     // 先查缓存
-                    if (_dailyJsonCache.TryGetValue(date, out var cachedJson))
+                    if (useCache && _dailyJsonCache.TryGetValue(date, out var cachedJson))
                     {
                         json = cachedJson;
                     }
@@ -2305,7 +2530,7 @@ namespace SporteryForFun
                     {
                         string url = $"https://bifen4pc.qiumibao.com/json/{date}/list.htm";
                         json = await _scoreHttpClient.GetStringAsync(url);
-                        _dailyJsonCache[date] = json; // 写入缓存
+                        _dailyJsonCache[date] = json; // 写入缓存（自动刷新时不会命中，保证每次都取最新）
                     }
 
                     using var doc = JsonDocument.Parse(json);
@@ -2323,6 +2548,7 @@ namespace SporteryForFun
 
                         string homeScoreStr = matchElem.GetProperty("home_score").GetString() ?? "";
                         string visitScoreStr = matchElem.GetProperty("visit_score").GetString() ?? "";
+                        string period = matchElem.GetProperty("period_cn").GetString() ?? "";
 
                         // 如果有比分，才进行匹配
                         if (string.IsNullOrEmpty(homeScoreStr) || string.IsNullOrEmpty(visitScoreStr)) continue;
@@ -2344,6 +2570,15 @@ namespace SporteryForFun
                             {
                                 matchedModel.HomeScore = hScore;
                                 matchedModel.AwayScore = vScore;
+
+                                var passMinutes = "";
+                                // 3) 只有纯数字才接受
+                                if (int.TryParse(period, NumberStyles.None, CultureInfo.InvariantCulture, out int minutes)
+                                    && minutes >= 0)
+                                {
+                                    passMinutes = minutes.ToString(CultureInfo.InvariantCulture) + "\u2032";
+                                }
+                                matchedModel.Period = string.IsNullOrEmpty(passMinutes) ? period : passMinutes;
                             }
                         }
                     }
@@ -2454,6 +2689,11 @@ namespace SporteryForFun
             string cleanLocal = localName.Replace("队", "").Replace("FC", "").Replace(" ", "").Replace("日尔曼", "日耳曼");
             string cleanThird = thirdName.Replace("队", "").Replace("FC", "").Replace(" ", "").Replace("日尔曼", "日耳曼");
 
+            if (cleanLocal.Equals("莱比锡红牛") || cleanThird.Equals("RB莱比锡") && cleanThird.Equals("莱比锡红牛") || cleanThird.Equals("RB莱比锡"))
+                return true;
+            if (cleanLocal.Equals("曼彻斯特联") || cleanThird.Equals("曼联") && cleanThird.Equals("曼彻斯特联") || cleanThird.Equals("曼联"))
+                return true;
+
             return cleanLocal.Contains(cleanThird) || cleanThird.Contains(cleanLocal);
         }
 
@@ -2472,7 +2712,7 @@ namespace SporteryForFun
                 using (var form = new Form())
                 {
                     form.Text = "OCR 识别结果纠错与解析";
-                    form.Size = new Size(750, 800);
+                    form.Size = new Size(750, 900);
                     form.StartPosition = FormStartPosition.CenterParent;
                     form.FormBorderStyle = FormBorderStyle.FixedDialog;
                     form.MaximizeBox = false;
@@ -2532,8 +2772,8 @@ namespace SporteryForFun
                             form.DialogResult = DialogResult.OK;
                             form.Close();
 
-                            // 刷新列表并显示
-                            ShowRecordsList();
+                            // 刷新列表并显示（此处不立即取比分；随后显示明细时会按“进行中”条件启动周期更新）
+                            ShowRecordsList(false);
                             _currentDetailRecord = history;
                             ShowRecordDetail(history);
                         }

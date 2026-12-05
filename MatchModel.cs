@@ -63,6 +63,7 @@ namespace SporteryForFun
         public int? HomeScore { get; set; }
         /// <summary> 客队实际比分（null表示未录入） </summary>
         public int? AwayScore { get; set; }
+        public string Period { get; set; } 
         #endregion
 
         #region 辅助方法

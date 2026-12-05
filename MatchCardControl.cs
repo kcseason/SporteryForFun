@@ -30,6 +30,7 @@
         private Label _lblMatchNum, _lblLeague, _lblTime;
         private Panel _pnlTeams;
         private Label _lblHomeRank, _lblHomeTeam, _lblVs, _lblScoreDisplay, _lblColon, _lblAwayTeam, _lblAwayRank;
+        private Label _lblPeriod; // 【新增】比赛状态（如：完赛、中场、未开始等）
         private TextBox _txtHomeScore, _txtAwayScore;
 
         private Panel _pnlHadWin, _pnlHadDraw, _pnlHadLose;
@@ -251,7 +252,10 @@
 
             _lblVs = new Label { Name = "lblVs", AutoSize = true, Text = " VS ", Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent };
 
-            // 【修改点】将比分显示、输入框、冒号的字体调整为 14F 并加粗
+            // 比赛进程/完赛标签（字号 9F，蓝色，位于比分左侧）
+            _lblPeriod = new Label { Name = "lblPeriod", AutoSize = true, Text = "", Font = new Font("微软雅黑", 10F, FontStyle.Bold), ForeColor = Color.RoyalBlue, BackColor = Color.Transparent, Visible = false };
+
+            // 将比分显示、输入框、冒号的字体调整为 14F 并加粗
             _lblScoreDisplay = new Label { Name = "lblScoreDisplay", AutoSize = true, Text = "", Font = new Font("微软雅黑", 14F, FontStyle.Bold), ForeColor = Color.Red, BackColor = Color.Transparent, Visible = false };
             _txtHomeScore = new TextBox { Name = "txtHomeScore", Width = 42, Font = new Font("微软雅黑", 14F, FontStyle.Bold), TextAlign = HorizontalAlignment.Center, Visible = false, BorderStyle = BorderStyle.FixedSingle };
             _lblColon = new Label { Name = "lblColon", AutoSize = true, Text = " : ", Font = new Font("微软雅黑", 14F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent, Visible = false };
@@ -283,7 +287,8 @@
             _txtHomeScore.TextChanged += scoreChanged;
             _txtAwayScore.TextChanged += scoreChanged;
 
-            _pnlTeams.Controls.AddRange(new Control[] { _lblHomeRank, _lblHomeTeam, _lblVs, _lblScoreDisplay, _txtHomeScore, _lblColon, _txtAwayScore, _lblAwayTeam, _lblAwayRank });
+            // 将 _lblPeriod 加入到头部布局中
+            _pnlTeams.Controls.AddRange(new Control[] { _lblHomeRank, _lblHomeTeam, _lblVs, _lblScoreDisplay, _txtHomeScore, _lblColon, _txtAwayScore, _lblAwayTeam, _lblAwayRank, _lblPeriod });
             _pnlTeams.Resize += (s, e) => ArrangeTeams(_pnlTeams);
 
             centerPanel.Controls.Add(bodyPanel);
@@ -445,7 +450,8 @@
         /// </summary>
         private void ArrangeTeams(Panel pnlTeams)
         {
-            if (pnlTeams.Controls.Count < 9) return;
+            // 控件数量增加到 10 个（加入了 _lblPeriod）
+            if (pnlTeams.Controls.Count < 10) return;
 
             bool hasScore = MatchData.HomeScore != null && MatchData.AwayScore != null;
 
@@ -455,6 +461,11 @@
             _lblColon.Visible = _isScoreEditable;
             _lblScoreDisplay.Visible = !_isScoreEditable && hasScore;
             _lblVs.Visible = !_isScoreEditable && !hasScore;
+
+            // 【新增】控制 Period 的显示
+            string periodStr = MatchData.Period?.Trim() ?? "";
+            _lblPeriod.Text = periodStr;
+            _lblPeriod.Visible = !_isScoreEditable && hasScore && !string.IsNullOrEmpty(periodStr);
 
             if (hasScore && !_isScoreEditable)
                 _lblScoreDisplay.Text = $"{MatchData.HomeScore} : {MatchData.AwayScore}";
@@ -484,9 +495,26 @@
             else if (_lblScoreDisplay.Visible)
             {
                 // 如果是已出比分的显示模式
-                _lblScoreDisplay.Location = new Point(centerX - _lblScoreDisplay.Width / 2, centerY - _lblScoreDisplay.Height / 2 + 3);
-                midLeft = _lblScoreDisplay.Left;
-                midRight = _lblScoreDisplay.Right;
+                if (_lblPeriod.Visible)
+                {
+                    // 【核心修改】如果带状态（如完赛），把 状态 + 比分 当作一个整体居中
+                    int gap = 6; // 完赛与比分之间的间距
+                    int totalWidth = _lblPeriod.Width + gap + _lblScoreDisplay.Width;
+                    int groupStartX = centerX - totalWidth / 2;
+
+                    _lblPeriod.Location = new Point(groupStartX, centerY - _lblPeriod.Height / 2 + 2); // +5是为了和比分文字对齐
+                    _lblScoreDisplay.Location = new Point(groupStartX + _lblPeriod.Width + gap, centerY - _lblScoreDisplay.Height / 2 + 3);
+
+                    midLeft = groupStartX;
+                    midRight = groupStartX + totalWidth;
+                }
+                else
+                {
+                    // 没有状态时，单纯比分居中
+                    _lblScoreDisplay.Location = new Point(centerX - _lblScoreDisplay.Width / 2, centerY - _lblScoreDisplay.Height / 2 + 3);
+                    midLeft = _lblScoreDisplay.Left;
+                    midRight = _lblScoreDisplay.Right;
+                }
             }
             else
             {
