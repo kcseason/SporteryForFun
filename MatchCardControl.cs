@@ -31,6 +31,7 @@
         private Panel _pnlTeams;
         private Label _lblHomeRank, _lblHomeTeam, _lblVs, _lblScoreDisplay, _lblColon, _lblAwayTeam, _lblAwayRank;
         private Label _lblPeriod; // 【新增】比赛状态（如：完赛、中场、未开始等）
+        private string _periodText = string.Empty; // 由主窗体按记录是否进行中设置；为空则不显示进程
         private TextBox _txtHomeScore, _txtAwayScore;
 
         private Panel _pnlHadWin, _pnlHadDraw, _pnlHadLose;
@@ -52,6 +53,7 @@
 
             this.MatchData = match;
             this.IsReadOnly = readOnly;
+            _periodText = (match?.Period ?? string.Empty).Trim(); // 默认沿用数据里的进程值，主窗体可再覆盖
 
             InitializeUI();
             BindData();
@@ -63,6 +65,17 @@
         public void SetScoreEditable(bool editable)
         {
             _isScoreEditable = editable;
+            ArrangeTeams(_pnlTeams);
+        }
+
+        /// <summary>
+        /// 设置要显示的比赛进程文本（如 42′ 、中场、完赛）。
+        /// 由主窗体按“记录是否进行中”决定：进行中传入进程文本即显示，
+        /// 已中奖 / 未中奖等其余状态传入空串即隐藏。
+        /// </summary>
+        public void SetPeriodText(string period)
+        {
+            _periodText = (period ?? string.Empty).Trim();
             ArrangeTeams(_pnlTeams);
         }
 
@@ -462,8 +475,8 @@
             _lblScoreDisplay.Visible = !_isScoreEditable && hasScore;
             _lblVs.Visible = !_isScoreEditable && !hasScore;
 
-            // 【新增】控制 Period 的显示
-            string periodStr = MatchData.Period?.Trim() ?? "";
+            // 【新增】控制 Period 的显示：文本由主窗体通过 SetPeriodText 统一驱动
+            string periodStr = _periodText;
             _lblPeriod.Text = periodStr;
             _lblPeriod.Visible = !_isScoreEditable && hasScore && !string.IsNullOrEmpty(periodStr);
 

@@ -622,6 +622,8 @@ namespace SporteryForFun
             }
         }
 
+
+
         // 原有的 Card_OnInfoClicked 替换为以下代码，确保记录 _currentInfoMatch
         private void Card_OnInfoClicked(object sender, MatchModel match)
         {
@@ -1296,6 +1298,10 @@ namespace SporteryForFun
                         card.OnScoreChanged += Card_OnScoreChanged;
                         recordDetailCardsFlow.Controls.Add(card);
                     }
+
+                    // 【修改】仅当整条记录处于“进行中”时，才在每张卡片的主队名之后显示比赛进程（Period）；
+                    // 已中奖 / 未中奖的记录一律不显示 Period。
+                    ApplyPeriodBadgesForRecord(record);
                 }
 
                 // 注意：必须在卡片添加完成之后再更新汇总栏，否则会读到旧卡片的比分数据
@@ -1313,6 +1319,30 @@ namespace SporteryForFun
                 SyncAutoScoreTimer(fetchImmediately);
             }
             catch (Exception ex) { MessageBox.Show($"显示记录失败: {ex.Message}", "错误"); }
+        }
+
+        /// <summary>
+        /// 按整条记录的状态统一刷新右侧明细卡片的比赛进程（Period）显示：
+        /// 只有记录处于“进行中”（即仍有场次未录入最终比分）时，才令每张卡片在主队名之后显示比赛进程；
+        /// 已中奖 / 未中奖一律传入空串，卡片据此隐藏 Period。
+        /// 具体定位与排布由 MatchCardControl 内部完成，MainForm 不做坐标计算。
+        /// </summary>
+        private void ApplyPeriodBadgesForRecord(HistoryModel record)
+        {
+            if (record == null) return;
+
+            // 记录是否“进行中”：与列表、明细状态标签使用同一判定，保证三者一致
+            bool inProgress = IsRecordInProgress(record);
+
+            foreach (Control ctrl in recordDetailCardsFlow.Controls)
+            {
+                if (ctrl is MatchCardControl card)
+                {
+                    // 进行中则显示该场比赛的进程文本，否则传空串隐藏
+                    string period = inProgress ? (card.MatchData?.Period ?? string.Empty) : string.Empty;
+                    card.SetPeriodText(period);
+                }
+            }
         }
 
         private void BtnEditRecord_Click(object sender, EventArgs e)
@@ -1341,6 +1371,9 @@ namespace SporteryForFun
                     card.SetScoreEditable(true);
                 }
             }
+
+            // 编辑态仍按“是否进行中”决定是否显示 Period（进行中可继续看到比赛进程）
+            ApplyPeriodBadgesForRecord(_currentDetailRecord);
 
             // 重建汇总栏，使“正式”复选框进入可编辑状态
             UpdateRecordDetailSummary(_currentDetailRecord);
@@ -1713,14 +1746,13 @@ namespace SporteryForFun
                     card.RefreshData();
                 }
             }
-            // 【修改】比分/进程更新后，按记录当前状态统一刷新主队之后的 Period 显示
+            // 【修改】比分/进程更新后，按记录当前状态统一刷新主队之后的 Period 显示：
+            // 仅“进行中”的记录显示 Period，已中奖 / 未中奖不显示。
+            ApplyPeriodBadgesForRecord(record);
             UpdateRecordDetailSummary(record);
         }
 
         #endregion
-
-        // 说明：本窗体只保留业务流程与必要事件；核心算法（奖金计算、投注组合、
-        // 让球解析等）已抽离到 BetCalculator.cs，此处不再包含具体算法实现。
 
         #region 6. 网络请求：获取赛事数据与解析
 
