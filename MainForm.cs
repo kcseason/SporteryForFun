@@ -14,8 +14,6 @@ namespace SporteryForFun
     using System.Text.RegularExpressions;
     using System.Threading.Tasks;
     using System.Windows.Forms;
-    // 依赖抽离出的辅助类：BetCalculator / MatchDataService / OcrRecordParser / AiWebPlatform
-
     /// <summary>
     /// 主窗体：只负责整体界面布局、控件事件绑定与业务流程编排。
     /// 为便于阅读与维护，具体算法与细节处理已抽离到以下辅助类：
