@@ -14,6 +14,7 @@ namespace SporteryForFun
     using System.Text.RegularExpressions;
     using System.Threading.Tasks;
     using System.Windows.Forms;
+    // 主窗体：负责整体界面布局、控件事件绑定与业务流程编排；算法/数据访问/OCR/AI 脚本均已抽离到独立辅助类。
     /// <summary>
     /// 主窗体：只负责整体界面布局、控件事件绑定与业务流程编排。
     /// 为便于阅读与维护，具体算法与细节处理已抽离到以下辅助类：
@@ -28,93 +29,160 @@ namespace SporteryForFun
         #region 1. 成员变量与常量声明
 
         // ------ 整体布局 ------
+        // 顶部工具栏（承载 AI 平台切换等按钮）。
         private ToolStrip toolStrip;
+        // 左右主分割容器。
         private SplitContainer splitContainer;
+        // 左侧纵向布局：上为竞猜场次列表、下为选号统计面板。
         private TableLayoutPanel _leftLayout;
+        // 右侧容器布局：承载 AI 页签条与内容面板。
         private TableLayoutPanel _rightContainer;
 
         // ------ 左侧：竞猜场次列表与底部面板 ------
+        // 左侧竞猜场次卡片列表容器。
         private FlowLayoutPanel matchListPanel;
+        // 左侧底部选号统计面板（过关方式、倍数、注数、金额、最高奖）。
         private Panel bottomPanel;
+        // “过关方式”按钮，点击后按已选场次给出合法过关方式。
         private Button btnPassType;
+        // 显示已选场次数量的角标。
         private Label lblBadge;
+        // “倍数”按钮。
         private Button btnMultiplier;
+        // “保存方案”按钮，把当前选号写入历史记录。
         private Button btnSave;
+        // 底部面板中“理论最高奖”信息块。
         private Panel pnlMaxBonus;
+        // 理论最高奖的标题与数值标签。
         private Label lblMaxBonusTitle, lblMaxBonusValue;
+        // 底部面板中“花费金额”信息块。
         private Panel pnlAmount;
+        // 花费金额的标题与数值标签。
         private Label lblAmountTitle, lblAmountValue;
+        // “只看已选”复选框：勾选后场次列表只显示已选结果的场次。
         private CheckBox chkOnlySelected;
+        // 仅选一场且不支持单关时显示的红色提示文本。
         private Label lblHint;
 
         // ------ 左侧：选号记录列表面板 ------
+        // 左侧“选号记录”面板。
         private Panel recordsListPanel;
+        // 选号记录行列表容器。
         private FlowLayoutPanel recordsListFlow;
+        // 当前高亮选中的记录行引用。
         private Panel _selectedRecordRow;
         // 【新增】左侧记录列表的“就地刷新”支撑数据：缓存最近一次显示在列表中的记录集合，
         // 使后台自动获取比分后只需替换变化的那一行并重算统计栏，而不必整表重建（避免闪烁）。
+        // 缓存最近一次实际显示在列表中的记录集合，供“就地刷新”与统计复用，避免整表重建造成闪烁。
         private List<HistoryModel> _currentRecordList = new List<HistoryModel>();
+        // 记录状态筛选下拉框（全部状态/进行中/已中奖/未中奖）。
         private ComboBox cmbRecordFilter;
+        // 记录筛选的时间范围（起始年月）。
         private DateTimePicker dtpStartMonth;
+        // 记录筛选的时间范围（结束年月）。
         private DateTimePicker dtpEndMonth;
+        // “统计”复选框：控制统计看板的显示/隐藏。
         private CheckBox chkShowStats;
+        // 统计看板面板（正式方案数、中奖方案数、中奖率、盈利率）。
         private Panel statsPanel;
 
         // 统计栏标签
+        // 统计项 1（正式方案数）的标题/数值/副标题标签。
         private Label lblStats1Title, lblStats1Value, lblStats1Sub;
+        // 统计项 2（中奖方案数）标签组。
         private Label lblStats2Title, lblStats2Value, lblStats2Sub;
+        // 统计项 3（中奖率）标签组。
         private Label lblStats3Title, lblStats3Value, lblStats3Sub;
+        // 统计项 4（盈利率）标签组。
         private Label lblStats4Title, lblStats4Value, lblStats4Sub;
 
         // ------ 右侧：记录明细面板 ------
+        // 右侧“记录明细”面板。
         private Panel recordDetailPanel;
+        // 明细标题（记录时间、过关方式、倍数）。
         private Label lblRecordDetailTitle;
+        // “修改”按钮：进入编辑态。
         private Button btnEditRecord;
+        // “保存”按钮：保存编辑后的比分与“正式”标记。
         private Button btnSaveRecord;
+        // “取消”按钮：放弃修改并从数据库还原。
         private Button btnCancelRecord;
+        // “删除”按钮：删除当前记录。
         private Button btnDeleteRecord;
+        // 明细顶部汇总栏（花费、理论最高奖、中奖情况、过关方式，以及“正式”复选框）。
         private Panel recordDetailSummaryPanel;
+        // 明细中的比赛卡片容器。
         private FlowLayoutPanel recordDetailCardsFlow;
+        // 明细汇总栏中的“正式”复选框（仅在编辑态可勾选）。
         private CheckBox chkRecordIsFinal;
+        // 当前正在查看/编辑的记录对象。
         private HistoryModel _currentDetailRecord;
+        // 是否处于“修改”编辑态（编辑态下暂停后台自动取分）。
         private bool _isEditingRecord = false;
+        // 计算器窗体单例：已打开时重复点击只前置激活，避免弹出多个实例。
+        private CalculatorForm _calculatorForm = null;
 
         // ------ 右侧明细：后台自动获取比分（仅“进行中”的记录，每 1 分钟一次）------
+        // 后台自动获取比分的定时器（1 分钟一次）。
         private System.Windows.Forms.Timer _autoScoreTimer;
+        // 是否正在执行一次自动取分，用于防重入。
         private bool _isAutoFetchingScores = false;
+        // 取分进行中被请求“立即刷新”的记录，结束后补刷一次。
         private HistoryModel _pendingImmediateTarget = null; // 上一次获取未结束期间被请求补刷的记录
+        // 自动获取比分的时间间隔（毫秒），即 1 分钟。
         private const int AutoScoreIntervalMs = 60000; // 自动获取比分的时间间隔：1 分钟
 
         // ------ 右侧：AI 与 资讯面板 ------
+        // 右侧 AI 平台页签条（DeepSeek/Kimi/豆包/文心）。
         private ToolStrip aiTabStrip;
+        // 右侧内容承载面板。
         private Panel contentPanel;
+        // 内嵌浏览器控件，用于与 AI 网页交互。
         private WebView2 webView;
+        // 资讯面板（阵容/战绩/排名）。
         private Panel infoPanel;
+        // 资讯面板标题（当前比赛）。
         private Label lblInfoMatchTitle;
+        // 资讯页签控件。
         private TabControl infoTabControl;
+        // 排名页签中的积分榜表格。
         private DataGridView dgvStandings;         // 【新增】排名积分榜控件
+        // 当前资讯面板对应的比赛，用于切换/刷新。
         private MatchModel _currentInfoMatch;      // 【新增】记录当前资讯所属的比赛
+        // 待发送的 AI 提示词：跨页面导航时先缓存，加载完成后再注入。
         private string _pendingPrompt = null;
 
         // ------ 核心业务数据 ------
+        // 左侧全部比赛卡片集合（选号业务的数据源）。
         private List<MatchCardControl> _allCards = new List<MatchCardControl>();
+        // 【优化】界面字体统一走 UiFonts 缓存（见 UiFonts.cs），避免刷新时反复 new Font 造成 GDI 句柄与 GC 压力。
+        // 当前选定的过关方式。
         private string _currentPassType = "";
+        // 当前选定的倍数。
         private int _currentMultiplier = 1;
 
+        // 当前 AI 平台。
         private AIPlatform _currentPlatform = AIPlatform.DeepSeek;
+        // 各 AI 平台上次访问的 URL，切回时恢复。
         private Dictionary<AIPlatform, string> _platformLastUrls = new Dictionary<AIPlatform, string>();
 
         // ------ 常量与静态资源 ------
+        // 竞彩官方赛程接口地址。
         private const string BaseUrl = "https://webapi.sporttery.cn/gateway/uniform/football/getMatchCalculatorV1.qry";
+        // 请求的玩法代码：胜平负、让球胜平负、比分。
         private const string PoolCodes = "had,hhad,crs";
+        // 数据库文件路径。
         private const string DbPath = "sqliteDb.db";
+        // 复用同一个 HttpClient 请求赛程（静态，避免频繁创建导致连接/端口耗尽）。
         private static readonly HttpClient _httpClient = new HttpClient();
 
         // 【新增】复用字体对象，避免循环中 new Font 导致 GDI 句柄暴增引发卡顿
-        private readonly Font _boldFont = new Font("微软雅黑", 10F, FontStyle.Bold);
+        // 复用加粗字体，减少循环中 new Font 造成的 GDI 句柄增长。
+        private readonly Font _boldFont = UiFonts.Get("微软雅黑", 10F, FontStyle.Bold);
 
         #endregion
 
+        // 构造函数：初始化界面与底部面板，并绑定窗体加载事件。
         public MainForm()
         {
             InitializeUI();
@@ -123,6 +191,7 @@ namespace SporteryForFun
 
         #region 2. UI 初始化
 
+        // 构建顶部工具栏与左右分割容器等整体界面骨架。
         private void InitializeUI()
         {
             this.Text = "竞彩数据分析系统 (AI分析版)";
@@ -135,6 +204,7 @@ namespace SporteryForFun
             ToolStripButton btnStats = new ToolStripButton("预测统计");
             ToolStripButton btnHistory = new ToolStripButton("选号记录");
             ToolStripButton btnAITemplate = new ToolStripButton("AI模板");
+            ToolStripButton btnCalculator = new ToolStripButton("计算器");
 
             btnMatches.Click += async (s, e) =>
             {
@@ -146,6 +216,7 @@ namespace SporteryForFun
             btnStats.Click += (s, e) => MessageBox.Show("跳转到预测统计");
             btnHistory.Click += (s, e) => ShowRecordsList();
             btnAITemplate.Click += (s, e) => ShowAITemplateEditor();
+            btnCalculator.Click += (s, e) => OpenCalculator();
 
             toolStrip.Items.Add(btnMatches);
             toolStrip.Items.Add(new ToolStripSeparator());
@@ -154,6 +225,8 @@ namespace SporteryForFun
             toolStrip.Items.Add(btnHistory);
             toolStrip.Items.Add(new ToolStripSeparator());
             toolStrip.Items.Add(btnAITemplate);
+            toolStrip.Items.Add(new ToolStripSeparator());
+            toolStrip.Items.Add(btnCalculator);
             this.Controls.Add(toolStrip);
 
             // --- 左右分割容器 ---
@@ -218,6 +291,7 @@ namespace SporteryForFun
             splitContainer.Panel2.Controls.Add(_rightContainer);
         }
 
+        // 切换右侧显示的面板（浏览器/资讯/明细）；切换后重新评估后台取分是否应继续。
         private void SwitchRightPanel(Control target)
         {
             webView.Visible = (target == webView);
@@ -242,16 +316,17 @@ namespace SporteryForFun
             SyncAutoScoreTimer();
         }
 
+        // 初始化左侧底部选号面板（过关方式、倍数、注数、金额、最高奖、只看已选等）。
         private void InitializeBottomPanel()
         {
             bottomPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Visible = false };
-            bottomPanel.Paint += (s, e) => e.Graphics.DrawLine(new Pen(Color.LightGray, 1), 0, 0, bottomPanel.Width, 0);
+            bottomPanel.Paint += (s, e) => { using var pen = new Pen(Color.LightGray, 1); e.Graphics.DrawLine(pen, 0, 0, bottomPanel.Width, 0); };
 
-            btnPassType = new Button { Text = "单关", Location = new Point(10, 12), Size = new Size(80, 40), FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 11F, FontStyle.Bold), Cursor = Cursors.Hand };
+            btnPassType = new Button { Text = "单关", Location = new Point(10, 12), Size = new Size(80, 40), FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 11F, FontStyle.Bold), Cursor = Cursors.Hand };
             btnPassType.FlatAppearance.BorderColor = Color.LightGray;
             btnPassType.Click += BtnPassType_Click;
 
-            lblBadge = new Label { Text = "0", Location = new Point(72, 3), Size = new Size(27, 27), BackColor = Color.Transparent, ForeColor = Color.White, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("微软雅黑", 12F, FontStyle.Bold) };
+            lblBadge = new Label { Text = "0", Location = new Point(72, 3), Size = new Size(27, 27), BackColor = Color.Transparent, ForeColor = Color.White, TextAlign = ContentAlignment.MiddleCenter, Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold) };
             lblBadge.Paint += (s, e) =>
             {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -263,48 +338,49 @@ namespace SporteryForFun
                 }
             };
 
-            btnMultiplier = new Button { Text = "1 倍", Location = new Point(115, 12), Size = new Size(80, 40), FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 11F, FontStyle.Bold), Cursor = Cursors.Hand };
+            btnMultiplier = new Button { Text = "1 倍", Location = new Point(115, 12), Size = new Size(80, 40), FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 11F, FontStyle.Bold), Cursor = Cursors.Hand };
             btnMultiplier.FlatAppearance.BorderColor = Color.LightGray;
             btnMultiplier.Click += BtnMultiplier_Click;
 
             pnlMaxBonus = new Panel { Location = new Point(210, 2), Size = new Size(100, 60) };
-            lblMaxBonusTitle = new Label { Text = "最高奖", Dock = DockStyle.Top, Height = 22, Font = new Font("微软雅黑", 10F), ForeColor = Color.DimGray, TextAlign = ContentAlignment.BottomCenter };
-            lblMaxBonusValue = new Label { Text = "0.00 元", Dock = DockStyle.Fill, Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Red, TextAlign = ContentAlignment.TopCenter };
+            lblMaxBonusTitle = new Label { Text = "最高奖", Dock = DockStyle.Top, Height = 22, Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.DimGray, TextAlign = ContentAlignment.BottomCenter };
+            lblMaxBonusValue = new Label { Text = "0.00 元", Dock = DockStyle.Fill, Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Red, TextAlign = ContentAlignment.TopCenter };
             pnlMaxBonus.Controls.Add(lblMaxBonusValue);
             pnlMaxBonus.Controls.Add(lblMaxBonusTitle);
 
             pnlAmount = new Panel { Location = new Point(325, 2), Size = new Size(100, 60) };
-            lblAmountTitle = new Label { Text = "金额", Dock = DockStyle.Top, Height = 22, Font = new Font("微软雅黑", 10F), ForeColor = Color.DimGray, TextAlign = ContentAlignment.BottomCenter };
-            lblAmountValue = new Label { Text = "0 元", Dock = DockStyle.Fill, Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Red, TextAlign = ContentAlignment.TopCenter };
+            lblAmountTitle = new Label { Text = "金额", Dock = DockStyle.Top, Height = 22, Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.DimGray, TextAlign = ContentAlignment.BottomCenter };
+            lblAmountValue = new Label { Text = "0 元", Dock = DockStyle.Fill, Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Red, TextAlign = ContentAlignment.TopCenter };
             pnlAmount.Controls.Add(lblAmountValue);
             pnlAmount.Controls.Add(lblAmountTitle);
 
-            chkOnlySelected = new CheckBox { Text = "只看已选", Location = new Point(445, 22), AutoSize = true, Font = new Font("微软雅黑", 11F), Cursor = Cursors.Hand };
+            chkOnlySelected = new CheckBox { Text = "只看已选", Location = new Point(445, 22), AutoSize = true, Font = UiFonts.Get("微软雅黑", 11F), Cursor = Cursors.Hand };
             chkOnlySelected.CheckedChanged += ChkOnlySelected_CheckedChanged;
 
-            btnSave = new Button { Text = "保存", Location = new Point(610, 12), Size = new Size(100, 40), FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 12F, FontStyle.Bold), BackColor = Color.Blue, ForeColor = Color.White, Cursor = Cursors.Hand };
+            btnSave = new Button { Text = "保存", Location = new Point(610, 12), Size = new Size(100, 40), FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold), BackColor = Color.Blue, ForeColor = Color.White, Cursor = Cursors.Hand };
             btnSave.FlatAppearance.BorderColor = Color.LightGray;
             btnSave.Click += BtnSave_Click;
 
-            lblHint = new Label { Name = "lblHint", Text = "红色框选可投单关，至少选择二场比赛", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(20, 0, 0, 0), Font = new Font("微软雅黑", 11F, FontStyle.Bold), ForeColor = Color.Firebrick, Visible = false };
+            lblHint = new Label { Name = "lblHint", Text = "红色框选可投单关，至少选择二场比赛", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(20, 0, 0, 0), Font = UiFonts.Get("微软雅黑", 11F, FontStyle.Bold), ForeColor = Color.Firebrick, Visible = false };
 
             bottomPanel.Controls.AddRange(new Control[] { btnPassType, btnMultiplier, pnlMaxBonus, pnlAmount, chkOnlySelected, lblHint, lblBadge, btnSave });
             lblBadge.BringToFront();
         }
 
+        // 初始化右侧资讯面板（阵容/战绩/排名页签及积分榜表格）。
         private void InitializeInfoPanel()
         {
             infoPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Visible = false };
             Panel topBar = new Panel { Dock = DockStyle.Top, Height = 45, BackColor = Color.FromArgb(245, 245, 245) };
-            Button btnBack = new Button { Text = "← 返回 AI 分析", Dock = DockStyle.Left, Width = 120, FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 10F), Cursor = Cursors.Hand };
+            Button btnBack = new Button { Text = "← 返回 AI 分析", Dock = DockStyle.Left, Width = 120, FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 10F), Cursor = Cursors.Hand };
             btnBack.FlatAppearance.BorderSize = 0;
             btnBack.Click += (s, e) => SwitchRightPanel(webView);
 
-            lblInfoMatchTitle = new Label { Text = "比赛数据", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("微软雅黑", 12F, FontStyle.Bold) };
+            lblInfoMatchTitle = new Label { Text = "比赛数据", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold) };
             topBar.Controls.Add(lblInfoMatchTitle);
             topBar.Controls.Add(btnBack);
 
-            infoTabControl = new TabControl { Dock = DockStyle.Fill, Font = new Font("微软雅黑", 11F) };
+            infoTabControl = new TabControl { Dock = DockStyle.Fill, Font = UiFonts.Get("微软雅黑", 11F) };
             // 【新增】监听 Tab 切换事件
             infoTabControl.SelectedIndexChanged += async (s, e) =>
             {
@@ -333,7 +409,7 @@ namespace SporteryForFun
                 SelectionMode = DataGridViewSelectionMode.FullRowSelect,
                 BackgroundColor = Color.White,
                 BorderStyle = BorderStyle.None,
-                Font = new Font("微软雅黑", 10F),
+                Font = UiFonts.Get("微软雅黑", 10F),
                 MultiSelect = false,
                 ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
                 ColumnHeadersHeight = 35,
@@ -343,11 +419,11 @@ namespace SporteryForFun
 
             // 【新增修复】将表头选中状态的颜色设置得和背景色一样，伪装成没有选中效果
             dgvStandings.ColumnHeadersDefaultCellStyle.SelectionBackColor = Color.FromArgb(245, 245, 245);
-            dgvStandings.ColumnHeadersDefaultCellStyle.Font = new Font("微软雅黑", 10F, FontStyle.Bold);
+            dgvStandings.ColumnHeadersDefaultCellStyle.Font = UiFonts.Get("微软雅黑", 10F, FontStyle.Bold);
             dgvStandings.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
 
             dgvStandings.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(245, 245, 245);
-            dgvStandings.ColumnHeadersDefaultCellStyle.Font = new Font("微软雅黑", 10F, FontStyle.Bold);
+            dgvStandings.ColumnHeadersDefaultCellStyle.Font = UiFonts.Get("微软雅黑", 10F, FontStyle.Bold);
             dgvStandings.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
 
             dgvStandings.Columns.Add("rank", "排名");
@@ -388,6 +464,27 @@ namespace SporteryForFun
             infoPanel.Controls.Add(topBar);
         }
 
+        // 打开计算器：已存在且未关闭则前置激活，否则新建非模态窗体（独立于主窗体，可边算边操作）。
+        private void OpenCalculator()
+        {
+            if (_calculatorForm == null || _calculatorForm.IsDisposed)
+            {
+                _calculatorForm = new CalculatorForm();
+                // 非模态窗体关闭后释放引用，下次点击重新创建。
+                _calculatorForm.FormClosed += (s, e) => _calculatorForm = null;
+                _calculatorForm.Show(this);
+            }
+            else
+            {
+                // 已打开：最小化则还原，并抢到最前获取焦点。
+                if (_calculatorForm.WindowState == FormWindowState.Minimized)
+                    _calculatorForm.WindowState = FormWindowState.Normal;
+                _calculatorForm.BringToFront();
+                _calculatorForm.Activate();
+            }
+        }
+
+        // 初始化左侧“选号记录”面板：筛选工具栏、统计看板与记录列表容器。
         private void InitializeRecordsListPanel()
         {
             recordsListPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(245, 245, 245), Visible = false };
@@ -395,29 +492,29 @@ namespace SporteryForFun
             // 1. 顶部筛选工具栏
             Panel topContainer = new Panel { Dock = DockStyle.Top, Height = 42, BackColor = Color.FromArgb(245, 245, 245) };
             Panel recordsHeader = new Panel { Width = 680, Height = 38, BackColor = Color.White, Location = new Point(10, 2) };
-            recordsHeader.Paint += (s, e) => e.Graphics.DrawLine(new Pen(Color.FromArgb(220, 220, 220), 1), 0, recordsHeader.Height - 1, recordsHeader.Width, recordsHeader.Height - 1);
+            recordsHeader.Paint += (s, e) => { using var pen = new Pen(Color.FromArgb(220, 220, 220), 1); e.Graphics.DrawLine(pen, 0, recordsHeader.Height - 1, recordsHeader.Width, recordsHeader.Height - 1); };
 
-            cmbRecordFilter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("微软雅黑", 10F), Width = 90, Location = new Point(8, 5) };
+            cmbRecordFilter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Font = UiFonts.Get("微软雅黑", 10F), Width = 90, Location = new Point(8, 5) };
             cmbRecordFilter.Items.AddRange(new string[] { "全部状态", "进行中", "已中奖", "未中奖" });
 
-            Label lblRangeTitle = new Label { Text = "范围", AutoSize = true, Location = new Point(115, 8), Font = new Font("微软雅黑", 10F), ForeColor = Color.Black };
+            Label lblRangeTitle = new Label { Text = "范围", AutoSize = true, Location = new Point(115, 8), Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.Black };
 
-            dtpStartMonth = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy年MM月", ShowUpDown = true, Font = new Font("微软雅黑", 10F), Width = 110, Location = new Point(153, 5) };
-            Label lblTo = new Label { Text = "到", AutoSize = true, Location = new Point(265, 8), Font = new Font("微软雅黑", 10F), ForeColor = Color.Black };
-            dtpEndMonth = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy年MM月", ShowUpDown = true, Font = new Font("微软雅黑", 10F), Width = 110, Location = new Point(293, 5) };
+            dtpStartMonth = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy年MM月", ShowUpDown = true, Font = UiFonts.Get("微软雅黑", 10F), Width = 110, Location = new Point(153, 5) };
+            Label lblTo = new Label { Text = "到", AutoSize = true, Location = new Point(265, 8), Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.Black };
+            dtpEndMonth = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy年MM月", ShowUpDown = true, Font = UiFonts.Get("微软雅黑", 10F), Width = 110, Location = new Point(293, 5) };
 
-            Button btnRefresh = new Button { Text = "刷新", FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 9F), Size = new Size(60, 26), Location = new Point(423, 6), Cursor = Cursors.Hand };
+            Button btnRefresh = new Button { Text = "刷新", FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 9F), Size = new Size(60, 26), Location = new Point(423, 6), Cursor = Cursors.Hand };
             btnRefresh.FlatAppearance.BorderColor = Color.LightGray;
-            Button btnReset = new Button { Text = "重置", FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 9F), Size = new Size(60, 26), Location = new Point(493, 6), Cursor = Cursors.Hand };
+            Button btnReset = new Button { Text = "重置", FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 9F), Size = new Size(60, 26), Location = new Point(493, 6), Cursor = Cursors.Hand };
             btnReset.FlatAppearance.BorderColor = Color.LightGray;
 
-            chkShowStats = new CheckBox { Text = "统计", AutoSize = true, Location = new Point(563, 8), Font = new Font("微软雅黑", 9F), Checked = false, Cursor = Cursors.Hand };
+            chkShowStats = new CheckBox { Text = "统计", AutoSize = true, Location = new Point(563, 8), Font = UiFonts.Get("微软雅黑", 9F), Checked = false, Cursor = Cursors.Hand };
             // 【新增】导入按钮
             Button btnImport = new Button
             {
                 Text = "导入",
                 FlatStyle = FlatStyle.Flat,
-                Font = new Font("微软雅黑", 9F),
+                Font = UiFonts.Get("微软雅黑", 9F),
                 Size = new Size(50, 26),
                 Location = new Point(618, 6),
                 Cursor = Cursors.Hand
@@ -465,11 +562,11 @@ namespace SporteryForFun
                 Panel p = new Panel { Width = 155, Height = 56, Location = new Point(15 + x, 2), BackColor = Color.FromArgb(255, 247, 252) };
 
                 // 边框也顺便稍微带一点冷色调
-                p.Paint += (e, args) => args.Graphics.DrawRectangle(new Pen(Color.FromArgb(210, 220, 230)), 0, 0, p.Width - 1, p.Height - 1);
+                p.Paint += (e, args) => { using var pen = new Pen(Color.FromArgb(210, 220, 230)); args.Graphics.DrawRectangle(pen, 0, 0, p.Width - 1, p.Height - 1); };
 
-                t = new Label { Text = "", AutoSize = false, Width = 155, Height = 16, Location = new Point(0, 2), TextAlign = ContentAlignment.MiddleCenter, Font = new Font("微软雅黑", 9F), ForeColor = Color.DimGray };
-                v = new Label { Text = "0", AutoSize = false, Width = 155, Height = 22, Location = new Point(0, 18), TextAlign = ContentAlignment.MiddleCenter, Font = new Font("微软雅黑", 13F, FontStyle.Bold), ForeColor = Color.Black };
-                s = new Label { Text = "", AutoSize = false, Width = 155, Height = 15, Location = new Point(0, 40), TextAlign = ContentAlignment.MiddleCenter, Font = new Font("微软雅黑", 8.5F), ForeColor = Color.DimGray };
+                t = new Label { Text = "", AutoSize = false, Width = 155, Height = 16, Location = new Point(0, 2), TextAlign = ContentAlignment.MiddleCenter, Font = UiFonts.Get("微软雅黑", 9F), ForeColor = Color.DimGray };
+                v = new Label { Text = "0", AutoSize = false, Width = 155, Height = 22, Location = new Point(0, 18), TextAlign = ContentAlignment.MiddleCenter, Font = UiFonts.Get("微软雅黑", 13F, FontStyle.Bold), ForeColor = Color.Black };
+                s = new Label { Text = "", AutoSize = false, Width = 155, Height = 15, Location = new Point(0, 40), TextAlign = ContentAlignment.MiddleCenter, Font = UiFonts.Get("微软雅黑", 8.5F), ForeColor = Color.DimGray };
 
                 p.Controls.Add(t);
                 p.Controls.Add(v);
@@ -493,30 +590,31 @@ namespace SporteryForFun
             recordsListPanel.Controls.Add(topContainer);
         }
 
+        // 初始化右侧“记录明细”面板：标题、修改/保存/取消/删除按钮、汇总栏与卡片容器。
         private void InitializeRecordDetailPanel()
         {
             recordDetailPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Visible = false };
             Panel detailTopBar = new Panel { Dock = DockStyle.Top, Height = 45, BackColor = Color.FromArgb(245, 245, 245) };
 
-            Button btnDetailBack = new Button { Text = "← 返回 AI 分析", Dock = DockStyle.Left, Width = 130, FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 10F), Cursor = Cursors.Hand };
+            Button btnDetailBack = new Button { Text = "← 返回 AI 分析", Dock = DockStyle.Left, Width = 130, FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 10F), Cursor = Cursors.Hand };
             btnDetailBack.FlatAppearance.BorderSize = 0;
             btnDetailBack.Click += (s, e) => SwitchRightPanel(webView);
 
-            lblRecordDetailTitle = new Label { Text = "选号记录明细", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("微软雅黑", 12F, FontStyle.Bold) };
+            lblRecordDetailTitle = new Label { Text = "选号记录明细", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold) };
 
-            btnEditRecord = new Button { Text = "修改", Dock = DockStyle.Right, Width = 70, FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 10F), ForeColor = Color.Black, BackColor = Color.Transparent, Cursor = Cursors.Hand };
+            btnEditRecord = new Button { Text = "修改", Dock = DockStyle.Right, Width = 70, FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.Black, BackColor = Color.Transparent, Cursor = Cursors.Hand };
             btnEditRecord.FlatAppearance.BorderColor = Color.LightGray;
             btnEditRecord.Click += BtnEditRecord_Click;
 
-            btnSaveRecord = new Button { Text = "保存", Dock = DockStyle.Right, Width = 70, FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 10F), ForeColor = Color.White, BackColor = Color.Blue, Cursor = Cursors.Hand, Visible = false };
+            btnSaveRecord = new Button { Text = "保存", Dock = DockStyle.Right, Width = 70, FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.White, BackColor = Color.Blue, Cursor = Cursors.Hand, Visible = false };
             btnSaveRecord.FlatAppearance.BorderColor = Color.LightGray;
             btnSaveRecord.Click += BtnSaveRecord_Click;
 
-            btnCancelRecord = new Button { Text = "取消", Dock = DockStyle.Right, Width = 70, FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 10F), ForeColor = Color.Black, BackColor = Color.Transparent, Cursor = Cursors.Hand, Visible = false };
+            btnCancelRecord = new Button { Text = "取消", Dock = DockStyle.Right, Width = 70, FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.Black, BackColor = Color.Transparent, Cursor = Cursors.Hand, Visible = false };
             btnCancelRecord.FlatAppearance.BorderColor = Color.LightGray;
             btnCancelRecord.Click += BtnCancelRecord_Click;
 
-            btnDeleteRecord = new Button { Text = "删除", Dock = DockStyle.Right, Width = 70, FlatStyle = FlatStyle.Flat, Font = new Font("微软雅黑", 10F), ForeColor = Color.White, BackColor = Color.Firebrick, Cursor = Cursors.Hand };
+            btnDeleteRecord = new Button { Text = "删除", Dock = DockStyle.Right, Width = 70, FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.White, BackColor = Color.Firebrick, Cursor = Cursors.Hand };
             btnDeleteRecord.FlatAppearance.BorderSize = 0;
             btnDeleteRecord.Click += BtnDeleteRecord_Click;
 
@@ -528,7 +626,7 @@ namespace SporteryForFun
             detailTopBar.Controls.Add(btnDetailBack);
 
             recordDetailSummaryPanel = new Panel { Dock = DockStyle.Top, Height = 65, BackColor = Color.FromArgb(250, 250, 250) };
-            recordDetailSummaryPanel.Paint += (s, e) => e.Graphics.DrawLine(new Pen(Color.FromArgb(220, 220, 220), 1), 0, recordDetailSummaryPanel.Height - 1, recordDetailSummaryPanel.Width, recordDetailSummaryPanel.Height - 1);
+            recordDetailSummaryPanel.Paint += (s, e) => { using var pen = new Pen(Color.FromArgb(220, 220, 220), 1); e.Graphics.DrawLine(pen, 0, recordDetailSummaryPanel.Height - 1, recordDetailSummaryPanel.Width, recordDetailSummaryPanel.Height - 1); };
 
             recordDetailCardsFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(10), BackColor = Color.FromArgb(245, 245, 245) };
 
@@ -542,6 +640,7 @@ namespace SporteryForFun
             recordDetailPanel.Controls.Add(detailTopBar);
         }
 
+        // 异步加载指定比赛的联赛积分榜：优先读缓存，未命中再请求接口并刷新表格。
         /// <summary>
         /// 异步加载联赛积分榜数据（优先从缓存读取）
         /// </summary>
@@ -623,6 +722,7 @@ namespace SporteryForFun
 
 
         // 原有的 Card_OnInfoClicked 替换为以下代码，确保记录 _currentInfoMatch
+        // “资讯”按钮回调：记录当前比赛并切换到“排名”页签（必要时强制刷新）。
         private void Card_OnInfoClicked(object sender, MatchModel match)
         {
             _currentInfoMatch = match;
@@ -647,6 +747,7 @@ namespace SporteryForFun
 
         #region 3. 左侧选号面板交互与计算 (金额、过关、倍数)
 
+        // 窗体加载：仅做窗体关闭时的兜底处理；后台取分定时器交由 SyncAutoScoreTimer 按需启停。
         private async void MainForm_Load(object sender, EventArgs e)
         {
             splitContainer.SplitterDistance = 730;
@@ -656,9 +757,18 @@ namespace SporteryForFun
             // 这里只保留窗口关闭时的兜底停止。
             this.FormClosing += (s2, e2) => StopAutoScoreTimer();
 
-            await FetchMatchesAsync();
+            // 【修复】async void 事件处理器统一兜底，避免异常逃逸导致进程崩溃
+            try
+            {
+                await FetchMatchesAsync();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"加载赛程失败: {ex.Message}");
+            }
         }
 
+        // “过关方式”按钮回调：按已选场次数给出合法过关方式供选择。
         private void BtnPassType_Click(object sender, EventArgs e)
         {
             int matchCount = GetSelectedMatchCount();
@@ -676,6 +786,7 @@ namespace SporteryForFun
             }
         }
 
+        // “倍数”按钮回调：弹出倍数选择窗体并回填结果。
         private void BtnMultiplier_Click(object sender, EventArgs e)
         {
             using (var form = new MultiplierForm(_currentMultiplier))
@@ -689,6 +800,7 @@ namespace SporteryForFun
             }
         }
 
+        // “保存方案”回调：校验选号，计算注数/花费/最高奖，写入历史记录并刷新列表。
         private void BtnSave_Click(object sender, EventArgs e)
         {
             try
@@ -726,6 +838,7 @@ namespace SporteryForFun
             catch (Exception ex) { MessageBox.Show($"保存失败: {ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         }
 
+        // “只看已选”勾选变化：切换场次列表的显示范围。
         private void ChkOnlySelected_CheckedChanged(object sender, EventArgs e)
         {
             bool onlySel = chkOnlySelected.Checked;
@@ -748,6 +861,7 @@ namespace SporteryForFun
             }
         }
 
+        // 依据当前选号刷新底部面板：无选号时收起；仅 1 场且不支持单关时给红字提示；否则显示金额并校验过关方式。
         /// <summary>
         /// 更新底部选号统计面板的显示状态和具体金额。
         /// </summary>
@@ -809,8 +923,10 @@ namespace SporteryForFun
         }
 
 
+        // 统计“至少选择了一个结果”的场次数量。
         private int GetSelectedMatchCount() => _allCards.Count(c => c.MatchData.SelectedHad.Count > 0 || c.MatchData.SelectedHhad.Count > 0);
 
+        // 判断“仅 1 场且该场支持单关”是否成立，用于决定是否允许“单关”。
         private bool CheckHasSingle()
         {
             var selectedMatches = _allCards.Where(c => c.MatchData.SelectedHad.Count > 0 || c.MatchData.SelectedHhad.Count > 0).ToList();
@@ -824,6 +940,7 @@ namespace SporteryForFun
         }
 
 
+        // 计算并回填注数、花费金额与理论最高奖金（调用 BetCalculator）。
         private void CalculateAmountAndBonus(List<MatchCardControl> selectedMatches)
         {
             if (selectedMatches.Count == 0) return;
@@ -843,6 +960,7 @@ namespace SporteryForFun
 
         // 【修改】triggerImmediateFetch：选中记录后是否立即获取一次比分；
         // 后台自动刷新列表时传 false，避免重建时又触发一次“立即获取”造成背靠背的重复请求。
+        // 从数据库读取记录、按筛选条件过滤后重建列表与统计看板；triggerImmediateFetch 控制是否立即取一次比分。
         private void ShowRecordsList(bool triggerImmediateFetch = true)
         {
             if (_leftLayout != null) _leftLayout.Visible = false;
@@ -888,7 +1006,7 @@ namespace SporteryForFun
 
             if (records.Count == 0)
             {
-                recordsListFlow.Controls.Add(new Label { Text = "暂无符合条件的记录", AutoSize = true, ForeColor = Color.Gray, Padding = new Padding(15), Font = new Font("微软雅黑", 12F) });
+                recordsListFlow.Controls.Add(new Label { Text = "暂无符合条件的记录", AutoSize = true, ForeColor = Color.Gray, Padding = new Padding(15), Font = UiFonts.Get("微软雅黑", 12F) });
 
                 if (_currentDetailRecord == null || !records.Any(r => r.Id == _currentDetailRecord.Id))
                 {
@@ -934,10 +1052,11 @@ namespace SporteryForFun
             recordsListFlow.ResumeLayout();
         }
 
+        // 判断一条记录是否符合当前状态筛选（进行中/已中奖/未中奖），规则与列表筛选保持一致。
         /// <summary>
         /// 判断某条记录是否仍符合当前的“状态”筛选条件（规则与 ShowRecordsList 中的筛选完全一致）：
-        ///   尚未录入完比分 → 属于“进行中”；
-        ///   已录入完比分   → 视 FinalBonus 判定“已中奖 / 未中奖”。
+        ///   尚未完赛（有场次缺比分，或有比分但进程不是完场/完赛） → 属于“进行中”；
+        ///   已全部完赛                                          → 视 FinalBonus 判定“已中奖 / 未中奖”。
         /// 抽出成独立方法，供后台“就地刷新”复用，保证列表成员判定与刷新逻辑一致。
         /// </summary>
         private bool RecordMatchesFilter(HistoryModel record)
@@ -945,12 +1064,13 @@ namespace SporteryForFun
             string filter = cmbRecordFilter?.SelectedItem?.ToString() ?? "全部状态";
             if (filter == "全部状态") return true;
 
-            bool allEntered = record.matchModels != null && record.matchModels.Count > 0
-                              && record.matchModels.All(m => m.HomeScore != null && m.AwayScore != null);
-            if (!allEntered) return filter == "进行中";
+            // 【修复】进行中不再只看比分是否齐全，而以“是否所有场次都已完赛”为准，
+            // 避免比赛进行中已返回实时比分时被错误归类为已中奖/未中奖。
+            if (!IsRecordFinished(record)) return filter == "进行中";
             return (record.FinalBonus > 0) ? (filter == "已中奖") : (filter == "未中奖");
         }
 
+        // 就地刷新被更新记录的那一行并重算统计栏（不整表重建）；仅当记录状态变化脱离筛选时才退回整表重建。
         /// <summary>
         /// 后台自动获取比分后的“就地刷新”：只替换发生变化的那个记录行，
         /// 并在需要时重算统计栏数值，不再像 ShowRecordsList 那样清空整表再逐行重建，
@@ -1010,6 +1130,7 @@ namespace SporteryForFun
                 }
             }
         }
+        // 统计看板：仅统计 IsFinal==true 的记录，计算正式方案数、中奖方案数、中奖率与盈利率。
         private void UpdateStatistics(List<HistoryModel> records)
         {
             if (lblStats1Title == null) return;
@@ -1046,6 +1167,7 @@ namespace SporteryForFun
             lblStats4Sub.Text = "";
         }
 
+        // 生成记录列表的单行 UI（时间、状态、花费、盈亏，以及 IsFinal 为真时追加的“正式”徽章）。
         /// <summary>
         /// 生成记录列表中的单行 UI
         /// </summary>
@@ -1060,13 +1182,14 @@ namespace SporteryForFun
                 e.Graphics.DrawRectangle(pen, 0, 0, p.Width - 1, p.Height - 1);
             };
 
-            Label lblTime = new Label { Text = record.SavedTime.ToString("yyyy-MM-dd HH:mm:ss"), Location = new Point(15, 10), AutoSize = true, Font = new Font("微软雅黑", 11F, FontStyle.Bold), ForeColor = Color.Black };
+            Label lblTime = new Label { Text = record.SavedTime.ToString("yyyy-MM-dd HH:mm:ss"), Location = new Point(15, 10), AutoSize = true, Font = UiFonts.Get("微软雅黑", 11F, FontStyle.Bold), ForeColor = Color.Black };
 
-            // 判断是否已全部录入比分
-            bool allEntered = record.matchModels != null && record.matchModels.Count > 0 && record.matchModels.All(m => m.HomeScore != null && m.AwayScore != null);
+            // 【修复】是否已完赛：除比分齐全外，还要求每场进程均为完场/完赛；
+            // 比赛进行中接口也会返回实时比分，不能仅凭比分齐全就出结果。
+            bool finished = IsRecordFinished(record);
 
-            Label lblStatus = new Label { Location = new Point(260, 10), AutoSize = true, Font = new Font("微软雅黑", 11F, FontStyle.Bold) };
-            if (!allEntered)
+            Label lblStatus = new Label { Location = new Point(260, 10), AutoSize = true, Font = UiFonts.Get("微软雅黑", 11F, FontStyle.Bold) };
+            if (!finished)
             {
                 lblStatus.Text = "进行中";
                 lblStatus.ForeColor = Color.DarkOrange;
@@ -1077,7 +1200,7 @@ namespace SporteryForFun
                 lblStatus.ForeColor = record.FinalBonus > 0 ? Color.Red : Color.Gray;
             }
 
-            Label lblCost = new Label { Text = $"花费 {record.CostMoney:F2} 元", Location = new Point(440, 10), AutoSize = true, Font = new Font("微软雅黑", 11F), ForeColor = Color.Black };
+            Label lblCost = new Label { Text = $"花费 {record.CostMoney:F2} 元", Location = new Point(440, 10), AutoSize = true, Font = UiFonts.Get("微软雅黑", 11F), ForeColor = Color.Black };
 
             Label lblFinalBadge = null;
             if (record.IsFinal == true)
@@ -1088,7 +1211,7 @@ namespace SporteryForFun
                     Location = new Point(620, 25),
                     Size = new Size(32, 20),
                     TextAlign = ContentAlignment.MiddleCenter,
-                    Font = new Font("微软雅黑", 8.5F, FontStyle.Bold),
+                    Font = UiFonts.Get("微软雅黑", 8.5F, FontStyle.Bold),
                     BackColor = Color.Firebrick,
                     ForeColor = Color.White,
                     Cursor = Cursors.Hand
@@ -1096,7 +1219,7 @@ namespace SporteryForFun
             }
 
             int matchCount = record.matchModels?.Count ?? 0;
-            Label lblPass = new Label { Text = $"{record.CurrentPassType}  ×  {record.CurrentMultiplier}倍  ·  共{matchCount}场", Location = new Point(15, 38), AutoSize = true, Font = new Font("微软雅黑", 9F), ForeColor = Color.DimGray };
+            Label lblPass = new Label { Text = $"{record.CurrentPassType}  ×  {record.CurrentMultiplier}倍  ·  共{matchCount}场", Location = new Point(15, 38), AutoSize = true, Font = UiFonts.Get("微软雅黑", 9F), ForeColor = Color.DimGray };
 
             row.Controls.Add(lblTime);
             row.Controls.Add(lblStatus);
@@ -1104,8 +1227,8 @@ namespace SporteryForFun
             if (lblFinalBadge != null) row.Controls.Add(lblFinalBadge);
             row.Controls.Add(lblPass);
 
-            // 如果已出结果，处理下方的奖金和盈利显示
-            if (allEntered)
+            // 如果已完赛出结果，处理下方的奖金和盈利显示（进行中即便有实时比分也不显示）
+            if (finished)
             {
                 if (record.FinalBonus > 0)
                 {
@@ -1114,7 +1237,7 @@ namespace SporteryForFun
                         Text = $"奖金 {record.FinalBonus:F2} 元",
                         Location = new Point(260, 38),
                         AutoSize = true,
-                        Font = new Font("微软雅黑", 11F),
+                        Font = UiFonts.Get("微软雅黑", 11F),
                         ForeColor = Color.Red
                     };
                     row.Controls.Add(lblBonus);
@@ -1127,7 +1250,7 @@ namespace SporteryForFun
                     Text = $"盈利 {profit:F2} 元",
                     Location = new Point(440, 38),
                     AutoSize = true,
-                    Font = new Font("微软雅黑", 11F),
+                    Font = UiFonts.Get("微软雅黑", 11F),
                     ForeColor = profit >= 0 ? Color.Green : Color.Red
                 };
                 row.Controls.Add(lblProfit);
@@ -1141,6 +1264,7 @@ namespace SporteryForFun
             return row;
         }
 
+        // 选中某条记录：更新选中高亮、显示右侧明细，并按需立即取一次比分。
         private void SelectRecordRow(Panel row, HistoryModel record, bool fetchScoresImmediately = true)
         {
             // 取消之前的高亮
@@ -1153,6 +1277,7 @@ namespace SporteryForFun
             // 【修改】选中记录并显示明细后立即获取一次最新比分（fetchScoresImmediately 控制），随后由定时器按 1 分钟周期更新
             ShowRecordDetail(record, fetchScoresImmediately);
         }
+        // 导入截图：OCR 识别文本→弹窗校对→解析为记录并保存。
         /// <summary>
         /// 导入截图并半自动解析
         /// </summary>
@@ -1190,13 +1315,13 @@ namespace SporteryForFun
                         Multiline = true,
                         Dock = DockStyle.Fill,
                         ScrollBars = ScrollBars.Both,
-                        Font = new Font("微软雅黑", 12F),
+                        Font = UiFonts.Get("微软雅黑", 12F),
                         WordWrap = true,
                         Text = OcrRecordParser.CleanRawOcrText(OcrHelper.RecognizeText(ofd.FileName).Replace("\r\n", "\n").Replace("\n", Environment.NewLine)) // 模拟从图片获取的文本
                     };
 
                     Panel bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 60, BackColor = Color.FromArgb(245, 245, 245) };
-                    bottomPanel.Paint += (s, e) => e.Graphics.DrawLine(new Pen(Color.LightGray), 0, 0, bottomPanel.Width, 0);
+                    bottomPanel.Paint += (s, e) => { using var pen = new Pen(Color.LightGray); e.Graphics.DrawLine(pen, 0, 0, bottomPanel.Width, 0); };
 
                     Button btnParse = new Button
                     {
@@ -1205,7 +1330,7 @@ namespace SporteryForFun
                         Width = 120,
                         BackColor = Color.Blue,
                         ForeColor = Color.White,
-                        Font = new Font("微软雅黑", 11F, FontStyle.Bold),
+                        Font = UiFonts.Get("微软雅黑", 11F, FontStyle.Bold),
                         FlatStyle = FlatStyle.Flat,
                         Cursor = Cursors.Hand
                     };
@@ -1245,7 +1370,7 @@ namespace SporteryForFun
                         Dock = DockStyle.Right,
                         Width = 100,
                         FlatStyle = FlatStyle.Flat,
-                        Font = new Font("微软雅黑", 11F),
+                        Font = UiFonts.Get("微软雅黑", 11F),
                         Cursor = Cursors.Hand
                     };
                     btnCancel.FlatAppearance.BorderColor = Color.LightGray;
@@ -1266,6 +1391,7 @@ namespace SporteryForFun
 
         #region 5. 右侧选号记录明细 (查看、修改比分、保存、删除)
 
+        // 在右侧展示一条记录的明细（重建卡片与汇总栏，并按需启动后台取分）。
         private void ShowRecordDetail(HistoryModel record, bool fetchImmediately = false)
         {
             try
@@ -1319,6 +1445,7 @@ namespace SporteryForFun
             catch (Exception ex) { MessageBox.Show($"显示记录失败: {ex.Message}", "错误"); }
         }
 
+        // 按记录是否“进行中”统一刷新各卡片的比赛进程（Period）：进行中显示，否则隐藏。
         /// <summary>
         /// 按整条记录的状态统一刷新右侧明细卡片的比赛进程（Period）显示：
         /// 只有记录处于“进行中”（即仍有场次未录入最终比分）时，才令每张卡片在主队名之后显示比赛进程；
@@ -1343,6 +1470,7 @@ namespace SporteryForFun
             }
         }
 
+        // 进入编辑态：暂停后台取分，卡片切换为可编辑，并重建汇总栏使“正式”复选框可编辑。
         private void BtnEditRecord_Click(object sender, EventArgs e)
         {
             if (_currentDetailRecord == null) return;
@@ -1377,6 +1505,7 @@ namespace SporteryForFun
             UpdateRecordDetailSummary(_currentDetailRecord);
         }
 
+        // 取消编辑：从数据库读回原记录覆盖当前显示。
         private void BtnCancelRecord_Click(object sender, EventArgs e)
         {
             if (_currentDetailRecord == null) return;
@@ -1397,14 +1526,17 @@ namespace SporteryForFun
             if (recordsListPanel.Visible) ShowRecordsList(false);
         }
 
+        // 保存编辑：写入“正式”标记；全部录完比分时结算奖金，随后更新数据库并刷新界面。
         private void BtnSaveRecord_Click(object sender, EventArgs e)
         {
             if (_currentDetailRecord == null) return;
 
             _currentDetailRecord.IsFinal = chkRecordIsFinal?.Checked ?? (_currentDetailRecord.IsFinal == true);
 
-            // 判断是否全部输入完毕
-            bool allEntered = _currentDetailRecord.matchModels != null && _currentDetailRecord.matchModels.All(m => m.HomeScore != null && m.AwayScore != null);
+            // 【修复】是否出结果统一以“所有场次均已完赛”为准：
+            // 纯手动录入最终比分时 Period 为空、比分齐全即视为完赛；
+            // 若比分来自自动获取且仍有场次进程未完（如 43′/中场），则不提前结算。
+            bool allEntered = IsRecordFinished(_currentDetailRecord);
 
             if (allEntered)
             {
@@ -1437,6 +1569,7 @@ namespace SporteryForFun
             }
         }
 
+        // 删除当前记录（二次确认后执行）。
         private void BtnDeleteRecord_Click(object sender, EventArgs e)
         {
             if (_currentDetailRecord == null) return;
@@ -1459,6 +1592,7 @@ namespace SporteryForFun
             catch (Exception ex) { MessageBox.Show($"删除失败: {ex.Message}", "错误"); }
         }
 
+        // 比分变更回调：编辑态下实时重算明细汇总栏的中奖情况。
         /// <summary>
         /// 当输入比分发生变化时触发，用于实时更新下方汇总栏的中奖状态
         /// </summary>
@@ -1470,6 +1604,7 @@ namespace SporteryForFun
             }
         }
 
+        // 重建明细顶部汇总栏：花费、理论最高奖、中奖情况、过关方式，以及可编辑的“正式”复选框。
         /// <summary>
         /// 刷新右侧明细顶部的汇总栏（花费、理论最高奖、中奖情况、过关方式）
         /// </summary>
@@ -1478,8 +1613,8 @@ namespace SporteryForFun
             recordDetailSummaryPanel.SuspendLayout();
             recordDetailSummaryPanel.Controls.Clear();
 
-            Font titleFont = new Font("微软雅黑", 9F);
-            Font valueFont = new Font("微软雅黑", 12F, FontStyle.Bold);
+            Font titleFont = UiFonts.Get("微软雅黑", 9F);
+            Font valueFont = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold);
 
             Panel MakePanel(int x, string title, string value, Color valueColor, int width = 150)
             {
@@ -1497,24 +1632,37 @@ namespace SporteryForFun
                 return p;
             }
 
-            recordDetailSummaryPanel.Controls.Add(MakePanel(15, "花费金额", $"{record.CostMoney:F2} 元", Color.Red, 150));
-            recordDetailSummaryPanel.Controls.Add(MakePanel(180, "理论最高奖", $"{record.MaxBonus:F2} 元", Color.Red, 150));
+            // 【需求】记录处于“进行中”时，在“理论最高奖”右侧用“/”追加“按当前比分实时计算”的奖金；
+            // 尚未开始或没有比分的场次按“竞猜失败”参与计算（见 BetCalculator.CalculateLivePrize）。
+            bool canSettle = IsRecordFinished(record);
+
+            string maxBonusText = $"{record.MaxBonus:F2} 元";
+            if (!canSettle)
+            {
+                decimal livePrize = BetCalculator.CalculateLivePrize(
+                    recordDetailCardsFlow.Controls.OfType<MatchCardControl>().ToList(),
+                    record.CurrentPassType, record.CurrentMultiplier);
+                maxBonusText = $"{record.MaxBonus:F2} 元/{livePrize:F2} 元";
+            }
+
+            // 汇总栏整体横向排布：理论最高奖需容纳“理论最高奖/实时奖金”两段文本，故加宽该面板并顺延后续面板
+            recordDetailSummaryPanel.Controls.Add(MakePanel(15, "花费金额", $"{record.CostMoney:F2} 元", Color.Red, 140));
+            recordDetailSummaryPanel.Controls.Add(MakePanel(165, "理论最高奖", maxBonusText, Color.Red, 215));
 
             string statusText = "";
             Color statusColor = Color.Gray;
 
-            bool allEntered = false;
-            if (record.matchModels != null && record.matchModels.Count > 0)
-            {
-                allEntered = record.matchModels.All(m => m.HomeScore != null && m.AwayScore != null);
-            }
+            // 【修复】是否可以出结果，编辑态与查看态统一以“所有场次均已完赛”为准：
+            // 纯手动录入最终比分时 Period 为空、比分齐全即视为完赛，仍可实时预览奖金；
+            // 自动回填的比分若仍有场次进程未完（如 43′/中场），即便比分齐全也显示“进行中”，不提前结算。
+            // 说明：canSettle（本记录是否已完赛、可以出结果）已在上方“理论最高奖”实时预览处计算，此处直接复用。
 
             if (forceStatusText != null && forceStatusColor != null)
             {
                 statusText = forceStatusText;
                 statusColor = forceStatusColor.Value;
             }
-            else if (!allEntered)
+            else if (!canSettle)
             {
                 statusText = "进行中";
                 statusColor = Color.DarkOrange;
@@ -1533,10 +1681,10 @@ namespace SporteryForFun
                 }
             }
 
-            recordDetailSummaryPanel.Controls.Add(MakePanel(345, "中奖情况", statusText, statusColor, 180));
+            recordDetailSummaryPanel.Controls.Add(MakePanel(390, "中奖情况", statusText, statusColor, 160));
 
             int matchCount = record.matchModels?.Count ?? 0;
-            recordDetailSummaryPanel.Controls.Add(MakePanel(540, "过关方式", $"{record.CurrentPassType} × {record.CurrentMultiplier} (共{matchCount}场)", Color.Black, 245));
+            recordDetailSummaryPanel.Controls.Add(MakePanel(560, "过关方式", $"{record.CurrentPassType} × {record.CurrentMultiplier} (共{matchCount}场)", Color.Black, 225));
 
             chkRecordIsFinal = new CheckBox
             {
@@ -1563,6 +1711,7 @@ namespace SporteryForFun
             recordDetailSummaryPanel.PerformLayout();
         }
 
+        // 启动后台自动取分定时器（按需创建，间隔 1 分钟）。
         /// <summary>
         /// 启动后台自动获取比分定时器（每 1 分钟触发一次）。
         /// </summary>
@@ -1576,6 +1725,7 @@ namespace SporteryForFun
             _autoScoreTimer.Start();
         }
 
+        // 停止后台自动取分定时器。
         /// <summary>
         /// 停止后台自动获取比分定时器。
         /// </summary>
@@ -1584,6 +1734,7 @@ namespace SporteryForFun
             if (_autoScoreTimer != null) _autoScoreTimer.Stop();
         }
 
+        // 判断当前是否满足后台自动取分条件（记录页可见 + 明细显示 + 记录进行中 + 非编辑态）。
         /// <summary>
         /// 判断当前是否具备“后台自动获取比分”的条件：
         /// 左侧停留在“选号记录”页面 + 右侧明细界面正在显示 + 当前记录处于“进行中” + 未处于修改模式。
@@ -1598,6 +1749,7 @@ namespace SporteryForFun
             return true;
         }
 
+        // 统一入口：满足条件则启动（可选立即取一次），否则停止定时器。
         /// <summary>
         /// 按需同步后台自动获取比分定时器的运行状态（统一入口）：
         /// 满足条件才启动，不满足则彻底停止，避免在无关页面白白空跑。
@@ -1620,6 +1772,7 @@ namespace SporteryForFun
             }
         }
 
+        // 立即取一次比分；若上一次未结束则记下待补刷记录，待其结束后补刷一次。
         /// <summary>
         /// 立即触发一次比分获取。若上一次获取尚未结束，则记下待补刷的记录，
         /// 等它结束后再补一次，避免连续点击不同记录时“立即获取”被丢弃。
@@ -1631,18 +1784,71 @@ namespace SporteryForFun
                 _pendingImmediateTarget = _currentDetailRecord;
                 return;
             }
-            await AutoFetchScoresIfNeededAsync();
+            // 【修复】async void 方法兜底，异常不再逃逸到 UI 线程
+            try
+            {
+                await AutoFetchScoresIfNeededAsync();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"立即获取比分失败: {ex.Message}");
+            }
         }
 
+        // 单场比赛是否已完赛：必须“已录入比分”且“进程明确为完场/完赛”。
         /// <summary>
-        /// 判断记录是否仍处于“进行中”：与列表/明细的显示规则保持一致，即仍有场次未录入比分。
+        /// 判断单场比赛是否已经完赛（用于结算/出结果的统一口径）。
+        /// 必须同时满足：
+        ///   1) 主客比分都已录入（非 null）；
+        ///   2) 比赛进程为“完场/完赛”。
+        /// 关键修复：第三方接口在比赛进行中（如 43′、中场、加时、点球等）同样会返回实时比分，
+        /// 因此“比分齐全”不能等价于“已完赛”。只要进程不是完场/完赛，即便有比分也仍按进行中处理，
+        /// 杜绝“所有场次都有比分但某场尚未踢完就被结算成已中奖”的问题。
+        /// 兼容历史手动录入：手动在编辑界面录入最终比分时并不填写进程（Period 为空），
+        /// 此时只要比分齐全即视为完赛，不影响旧数据与手动保存的既有行为。
+        /// </summary>
+        /// <param name="match">待判定的单场比赛。</param>
+        /// <returns>已完赛返回 true；缺比分，或进程明确显示比赛尚未结束，返回 false。</returns>
+        private static bool IsMatchFinished(MatchModel match)
+        {
+            if (match == null) return false;
+
+            // 条件 1：主、客比分都必须已录入；任一缺失说明比赛结果尚未确定
+            if (match.HomeScore == null || match.AwayScore == null) return false;
+
+            // 条件 2：进程文本（去掉空白与可能附带的分钟撇号）；为空表示是手动录入的最终比分，按完赛处理
+            string period = (match.Period ?? string.Empty).Trim();
+            if (period.Length == 0) return true;
+
+            // 进程明确为“完场/完赛”才认定比赛结束
+            return period.Contains("完");
+        }
+
+        // 整条记录是否已完赛（所有场次都完赛）：这是“能否结算奖金/出中奖结果”的唯一口径。
+        /// <summary>
+        /// 判断整条选号记录是否已经完赛：记录至少包含一场比赛，且其中“每一场”都已完赛。
+        /// 只有返回 true 时才允许计算 FinalBonus 并把状态显示为“已中奖/未中奖”；
+        /// 只要还有任意一场未完赛（未出比分，或有比分但进程未完），整条记录都保持“进行中”。
+        /// </summary>
+        private static bool IsRecordFinished(HistoryModel record)
+        {
+            if (record?.matchModels == null || record.matchModels.Count == 0) return false;
+            return record.matchModels.All(IsMatchFinished);
+        }
+
+        // 记录是否“进行中”：至少有一场比赛尚未完赛（未出比分，或有比分但进程不是完场/完赛）。
+        /// <summary>
+        /// 判断记录是否仍处于“进行中”：与列表/明细的显示规则保持一致。
+        /// 进行中不再只看“比分是否齐全”，而是看是否还有任意一场“未完赛”，
+        /// 与 <see cref="IsRecordFinished"/> 互为相反口径，保证各处判定一致。
         /// </summary>
         private static bool IsRecordInProgress(HistoryModel record)
         {
             if (record?.matchModels == null || record.matchModels.Count == 0) return false;
-            return record.matchModels.Any(m => m.HomeScore == null || m.AwayScore == null);
+            return record.matchModels.Any(m => !IsMatchFinished(m));
         }
 
+        // 定时器回调：条件满足时取最新比分、必要时结算、写库，并就地刷新右侧明细与左侧列表。
         /// <summary>
         /// 定时器回调：仅当“右侧明细界面正在显示 + 当前记录处于进行中 + 未处于修改模式”时，
         /// 自动获取最新比分、保存到数据库并刷新界面。
@@ -1679,14 +1885,20 @@ namespace SporteryForFun
                 var after = target.matchModels.Select(m => (m.HomeScore, m.AwayScore, m.Period)).ToList();
                 if (before.SequenceEqual(after)) return; // 比分没有变化，无需保存与刷新
 
-                // 若比分已全部取到，按与手动“保存”相同的规则结算奖金，使状态自动由“进行中”变为“已中奖/未中奖”
-                bool allEntered = target.matchModels != null && target.matchModels.Count > 0
-                                  && target.matchModels.All(m => m.HomeScore != null && m.AwayScore != null);
-                if (allEntered)
+                // 【修复】仅当所有场次都已“完赛”（有比分且进程为完场/完赛）才结算奖金；
+                // 比赛进行中接口会持续回填实时比分，此时比分虽齐全但比赛尚未结束，
+                // 必须保持 FinalBonus=0、状态为“进行中”，定时器也会在下一分钟继续跟进，直到真正完赛。
+                if (IsRecordFinished(target))
                 {
                     decimal prize = BetCalculator.CalculateExactPrize(recordDetailCardsFlow.Controls.OfType<MatchCardControl>().ToList(), target.CurrentPassType, target.CurrentMultiplier);
                     target.FinalBonus = prize;
                     target.ActualBonus = prize - target.CostMoney;
+                }
+                else
+                {
+                    // 尚在进行中：不计提奖金，确保列表/明细状态维持“进行中”
+                    target.FinalBonus = 0;
+                    target.ActualBonus = -target.CostMoney;
                 }
 
                 // 保存到数据库
@@ -1732,6 +1944,7 @@ namespace SporteryForFun
             }
         }
 
+        // 不重建卡片，仅刷新右侧明细的比分、进程与汇总栏。
         /// <summary>
         /// 仅刷新右侧明细界面的卡片比分与顶部汇总栏，不重建卡片、不改变编辑状态。
         /// </summary>
@@ -1754,14 +1967,17 @@ namespace SporteryForFun
 
         #region 6. 网络请求：获取赛事数据与解析
 
+        // 请求竞彩官方接口，解析赛程后按“编号前两位”分组、按推算日期升序排列，生成场次卡片。
         private async Task FetchMatchesAsync()
         {
+            // 【优化】批量增删卡片期间挂起布局，减少数百次布局计算与重绘
+            matchListPanel.SuspendLayout();
             matchListPanel.Controls.Clear();
             _allCards.Clear();
             bottomPanel.Visible = false;
             if (_leftLayout != null) _leftLayout.RowStyles[1].Height = 0F;
 
-            Label lblLoading = new Label { Text = "正在请求实时数据...", AutoSize = true, Font = new Font("微软雅黑", 12F), Padding = new Padding(10) };
+            Label lblLoading = new Label { Text = "正在请求实时数据...", AutoSize = true, Font = UiFonts.Get("微软雅黑", 12F), Padding = new Padding(10) };
             matchListPanel.Controls.Add(lblLoading);
 
             try
@@ -1832,8 +2048,8 @@ namespace SporteryForFun
 
                         FlowLayoutPanel dayContainer = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Width = 700, Margin = new Padding(0), BackColor = Color.Transparent };
                         Panel headerPanel = new Panel { Width = 680, Height = 40, BackColor = Color.White, Margin = new Padding(0) };
-                        headerPanel.Paint += (s, e) => e.Graphics.DrawLine(new Pen(Color.FromArgb(220, 220, 220), 1), 0, headerPanel.Height - 1, headerPanel.Width, headerPanel.Height - 1);
-                        Label lblHeader = new Label { Text = $"{dateStr}  共{groupMatches.Count}场", Font = new Font("微软雅黑", 12F), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(15, 0, 0, 0) };
+                        headerPanel.Paint += (s, e) => { using var pen = new Pen(Color.FromArgb(220, 220, 220), 1); e.Graphics.DrawLine(pen, 0, headerPanel.Height - 1, headerPanel.Width, headerPanel.Height - 1); };
+                        Label lblHeader = new Label { Text = $"{dateStr}  共{groupMatches.Count}场", Font = UiFonts.Get("微软雅黑", 12F), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(15, 0, 0, 0) };
                         Button btnToggle = new Button { Text = isFirstGroup ? "▲" : "▼", Dock = DockStyle.Right, Width = 45, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, BackColor = Color.Transparent };
                         btnToggle.FlatAppearance.BorderSize = 0;
                         headerPanel.Controls.Add(lblHeader); headerPanel.Controls.Add(btnToggle);
@@ -1856,21 +2072,25 @@ namespace SporteryForFun
                         isFirstGroup = false;
                     }
                 }
-                else matchListPanel.Controls.Add(new Label { Text = "当前暂无竞猜场次", AutoSize = true, Font = new Font("微软雅黑", 12F), Padding = new Padding(10) });
+                else matchListPanel.Controls.Add(new Label { Text = "当前暂无竞猜场次", AutoSize = true, Font = UiFonts.Get("微软雅黑", 12F), Padding = new Padding(10) });
             }
             catch (Exception ex)
             {
                 matchListPanel.Controls.Clear();
-                matchListPanel.Controls.Add(new Label { Text = "获取数据失败", AutoSize = true, Font = new Font("微软雅黑", 12F), Padding = new Padding(10) });
+                matchListPanel.Controls.Add(new Label { Text = "获取数据失败", AutoSize = true, Font = UiFonts.Get("微软雅黑", 12F), Padding = new Padding(10) });
                 MessageBox.Show($"请求失败: {ex.Message}", "提示");
             }
             finally
             {
+                matchListPanel.ResumeLayout(true); // 【修复】恢复布局并立即重排
+                // 【修复】先在 UI 线程把联赛名定型为 List，再交给后台任务；避免后台线程枚举界面控件集合造成竞态
+                var preloadLeagues = _allCards.Select(c => c.MatchData.LeagueAbbName).ToList();
                 // 【新增】触发后台空闲预加载，不阻塞前端
-                _ = Task.Run(() => MatchDataService.PreloadStandingsCacheAsync(_allCards.Select(c => c.MatchData.LeagueAbbName)));
+                _ = Task.Run(() => MatchDataService.PreloadStandingsCacheAsync(preloadLeagues));
             }
         }
 
+        // 赔率选择变化回调：刷新底部选号统计面板。
         private void Card_OnSelectionChanged(object sender, MatchModel match) => UpdateBottomPanel();
 
         #endregion
@@ -1880,6 +2100,7 @@ namespace SporteryForFun
         // 默认的 AI 提示词模板
         private const string DefaultPromptTemplate = "请根据最新的数据分析一下北京时间{dateStr}的{LeagueAllName}比赛，{HomeTeamName}对战{AwayTeamName}。请分析一下双方球队球员总价、球队战力、可能的比赛走势，以及各个平台预测的可能比分。";
 
+        // 弹出 AI 提示词模板编辑窗体（校验关键变量、支持插入占位符）。
         private void ShowAITemplateEditor()
         {
             using (var form = new Form())
@@ -1909,13 +2130,13 @@ namespace SporteryForFun
                     Multiline = true,
                     Dock = DockStyle.Fill,
                     ScrollBars = ScrollBars.Vertical,
-                    Font = new Font("微软雅黑", 14F),
+                    Font = UiFonts.Get("微软雅黑", 14F),
                     Text = string.IsNullOrEmpty(GetPromptTemplate()?.TemplateText) ? DefaultPromptTemplate : GetPromptTemplate()?.TemplateText
                 };
 
                 // ================= 底部操作区 =================
                 Panel bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 60, BackColor = Color.FromArgb(245, 245, 245) };
-                bottomPanel.Paint += (s, e) => e.Graphics.DrawLine(new Pen(Color.LightGray), 0, 0, bottomPanel.Width, 0); // 顶部分割线
+                bottomPanel.Paint += (s, e) => { using var pen = new Pen(Color.LightGray); e.Graphics.DrawLine(pen, 0, 0, bottomPanel.Width, 0); }; // 顶部分割线
 
                 // 1. 左侧容器 (用于装下拉框和插入按钮)
                 FlowLayoutPanel leftPanel = new FlowLayoutPanel
@@ -1930,7 +2151,7 @@ namespace SporteryForFun
                 ComboBox cmbTags = new ComboBox
                 {
                     DropDownStyle = ComboBoxStyle.DropDownList,
-                    Font = new Font("微软雅黑", 10F),
+                    Font = UiFonts.Get("微软雅黑", 10F),
                     Width = 180,
                     Margin = new Padding(0, 0, 10, 0)
                 };
@@ -1943,7 +2164,7 @@ namespace SporteryForFun
                     Size = new Size(90, 30),
                     FlatStyle = FlatStyle.Flat,
                     BackColor = Color.White,
-                    Font = new Font("微软雅黑", 10F),
+                    Font = UiFonts.Get("微软雅黑", 10F),
                     Cursor = Cursors.Hand,
                     Margin = new Padding(0)
                 };
@@ -1979,7 +2200,7 @@ namespace SporteryForFun
                     Size = new Size(90, 30),
                     BackColor = Color.Blue,
                     ForeColor = Color.White,
-                    Font = new Font("微软雅黑", 10F, FontStyle.Bold),
+                    Font = UiFonts.Get("微软雅黑", 10F, FontStyle.Bold),
                     FlatStyle = FlatStyle.Flat,
                     Cursor = Cursors.Hand,
                     Margin = new Padding(10, 0, 0, 0)
@@ -1991,7 +2212,7 @@ namespace SporteryForFun
                     Text = "取消",
                     Size = new Size(90, 30),
                     FlatStyle = FlatStyle.Flat,
-                    Font = new Font("微软雅黑", 10F),
+                    Font = UiFonts.Get("微软雅黑", 10F),
                     Cursor = Cursors.Hand,
                     Margin = new Padding(0)
                 };
@@ -2038,6 +2259,7 @@ namespace SporteryForFun
             }
         }
 
+        // 保存提示词模板到数据库（无则新增、有则更新）。
         private void SavePromptTemplate(string text)
         {
             List<PromptConfigModel> records;
@@ -2064,6 +2286,7 @@ namespace SporteryForFun
             }
         }
 
+        // 读取提示词模板；读取失败时提示并返回 null。
         private PromptConfigModel GetPromptTemplate()
         {
             List<PromptConfigModel> records;
@@ -2081,63 +2304,82 @@ namespace SporteryForFun
             return records.FirstOrDefault() ?? new PromptConfigModel(); ;
         }
 
+        // “分析”回调：替换模板占位符生成提示词；若当前不在目标 AI 站点则先导航，加载完成后再注入发送。
         private async void Card_OnMatchClicked(object sender, MatchModel match)
         {
-            if (webView.CoreWebView2 == null) return;
-            SwitchRightPanel(webView);
-
-            // ================= 1. 获取用户保存的模板 =================
-            string template = string.IsNullOrEmpty(GetPromptTemplate().TemplateText) ? DefaultPromptTemplate : GetPromptTemplate().TemplateText;
-
-            // ================= 2. 准备替换的参数 =================
-            string dateStr = AiWebPlatform.GetChineseDate(match.MatchDate); // 格式如：12月04日 周五
-
-            // ================= 3. 执行参数替换 =================
-            // 使用链式 Replace，将大括号内的占位符替换为真实数据
-            string prompt = template
-                .Replace("{dateStr}", dateStr)
-                .Replace("{LeagueAllName}", match.LeagueAllName)
-                .Replace("{HomeTeamName}", match.HomeTeamName)
-                .Replace("{AwayTeamName}", match.AwayTeamName);
-
-            // ================= 4. 发送给浏览器 =================
-            string currentHost = webView.Source?.Host ?? "";
-            bool isOnTargetPlatform = _currentPlatform switch
+            // 【修复】async void 事件处理器整体兜底，避免异常逃逸导致进程崩溃
+            try
             {
-                AIPlatform.DeepSeek => currentHost.Contains("deepseek.com"),
-                AIPlatform.Kimi => currentHost.Contains("moonshot.cn"),
-                AIPlatform.Doubao => currentHost.Contains("doubao.com"),
-                AIPlatform.Wenxin => currentHost.Contains("baidu.com"),
-                _ => false
-            };
+                if (webView.CoreWebView2 == null) return;
+                SwitchRightPanel(webView);
 
-            if (!isOnTargetPlatform)
-            {
-                _pendingPrompt = prompt;
-                string targetUrl = _platformLastUrls.TryGetValue(_currentPlatform, out var lastUrl) && !string.IsNullOrEmpty(lastUrl) ? lastUrl : _currentPlatform switch
+                // ================= 1. 获取用户保存的模板 =================
+                string template = string.IsNullOrEmpty(GetPromptTemplate().TemplateText) ? DefaultPromptTemplate : GetPromptTemplate().TemplateText;
+
+                // ================= 2. 准备替换的参数 =================
+                string dateStr = AiWebPlatform.GetChineseDate(match.MatchDate); // 格式如：12月04日 周五
+
+                // ================= 3. 执行参数替换 =================
+                // 使用链式 Replace，将大括号内的占位符替换为真实数据
+                string prompt = template
+                    .Replace("{dateStr}", dateStr)
+                    .Replace("{LeagueAllName}", match.LeagueAllName)
+                    .Replace("{HomeTeamName}", match.HomeTeamName)
+                    .Replace("{AwayTeamName}", match.AwayTeamName);
+
+                // ================= 4. 发送给浏览器 =================
+                string currentHost = webView.Source?.Host ?? "";
+                bool isOnTargetPlatform = _currentPlatform switch
                 {
-                    AIPlatform.DeepSeek => "https://chat.deepseek.com/",
-                    AIPlatform.Kimi => "https://kimi.moonshot.cn/",
-                    AIPlatform.Doubao => "https://www.doubao.com/chat/",
-                    AIPlatform.Wenxin => "https://wenxin.baidu.com/",
-                    _ => "https://chat.deepseek.com/"
+                    AIPlatform.DeepSeek => currentHost.Contains("deepseek.com"),
+                    AIPlatform.Kimi => currentHost.Contains("moonshot.cn"),
+                    AIPlatform.Doubao => currentHost.Contains("doubao.com"),
+                    AIPlatform.Wenxin => currentHost.Contains("baidu.com"),
+                    _ => false
                 };
-                webView.CoreWebView2.Navigate(targetUrl);
+
+                if (!isOnTargetPlatform)
+                {
+                    _pendingPrompt = prompt;
+                    string targetUrl = _platformLastUrls.TryGetValue(_currentPlatform, out var lastUrl) && !string.IsNullOrEmpty(lastUrl) ? lastUrl : _currentPlatform switch
+                    {
+                        AIPlatform.DeepSeek => "https://chat.deepseek.com/",
+                        AIPlatform.Kimi => "https://kimi.moonshot.cn/",
+                        AIPlatform.Doubao => "https://www.doubao.com/chat/",
+                        AIPlatform.Wenxin => "https://wenxin.baidu.com/",
+                        _ => "https://chat.deepseek.com/"
+                    };
+                    webView.CoreWebView2.Navigate(targetUrl);
+                }
+                else await InjectPromptAndSendAsync(prompt, _currentPlatform);
             }
-            else await InjectPromptAndSendAsync(prompt, _currentPlatform);
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"AI 交互失败: {ex.Message}");
+            }
         }
 
+        // 浏览器导航完成回调：若有待发提示词，延迟 2 秒后注入并发送。
         private async void CoreWebView2_NavigationCompleted(object sender, Microsoft.Web.WebView2.Core.CoreWebView2NavigationCompletedEventArgs e)
         {
-            if (e.IsSuccess && !string.IsNullOrEmpty(_pendingPrompt))
+            // 【修复】async void 事件处理器兜底
+            try
             {
-                string prompt = _pendingPrompt;
-                _pendingPrompt = null;
-                await Task.Delay(2000); // 给网页执行 JS 加载组件的时间
-                await InjectPromptAndSendAsync(prompt, _currentPlatform);
+                if (e.IsSuccess && !string.IsNullOrEmpty(_pendingPrompt))
+                {
+                    string prompt = _pendingPrompt;
+                    _pendingPrompt = null;
+                    await Task.Delay(2000); // 给网页执行 JS 加载组件的时间
+                    await InjectPromptAndSendAsync(prompt, _currentPlatform);
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"注入提示词失败: {ex.Message}");
             }
         }
 
+        // 把提示词序列化为安全字符串，选择对应平台的 JS 脚本并注入执行。
         private async Task InjectPromptAndSendAsync(string prompt, AIPlatform platform)
         {
             string safePrompt = JsonSerializer.Serialize(prompt);
@@ -2155,13 +2397,15 @@ namespace SporteryForFun
             }
         }
 
+        // 创建 AI 平台切换按钮（带图标与文本）。
         private ToolStripButton CreateAITabButton(string text, AIPlatform platform)
         {
-            var btn = new ToolStripButton(text) { DisplayStyle = ToolStripItemDisplayStyle.ImageAndText, Font = new Font("微软雅黑", 10F), Padding = new Padding(8, 0, 8, 0), CheckOnClick = false, Tag = platform, TextImageRelation = TextImageRelation.ImageBeforeText, ImageAlign = ContentAlignment.MiddleLeft, TextAlign = ContentAlignment.MiddleRight, Image = AiWebPlatform.GetPlatformIcon(platform) };
+            var btn = new ToolStripButton(text) { DisplayStyle = ToolStripItemDisplayStyle.ImageAndText, Font = UiFonts.Get("微软雅黑", 10F), Padding = new Padding(8, 0, 8, 0), CheckOnClick = false, Tag = platform, TextImageRelation = TextImageRelation.ImageBeforeText, ImageAlign = ContentAlignment.MiddleLeft, TextAlign = ContentAlignment.MiddleRight, Image = AiWebPlatform.GetPlatformIcon(platform) };
             btn.Click += (s, e) => SwitchAIPlatform(platform);
             return btn;
         }
 
+        // 切换 AI 平台：更新页签选中态，同站点保持不变，否则导航到该平台地址。
         private void SwitchAIPlatform(AIPlatform platform)
         {
             _currentPlatform = platform;

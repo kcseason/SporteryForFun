@@ -4,14 +4,18 @@
     using System.Drawing;
     using System.Windows.Forms;
 
+    // 倍数选择弹窗：上方快捷倍数、下方数字虚拟键盘，并支持物理键盘输入与回车确认。
     /// <summary>
     /// 倍数选择窗体。提供快捷倍数按钮和数字虚拟键盘，同时支持物理键盘直接输入。
     /// </summary>
     public class MultiplierForm : Form
     {
+        // 用户最终选定的倍数（默认 1），点击确定或快捷项后才被赋值。
         public int SelectedMultiplier { get; private set; } = 1;
+        // 首次输入标记：首次键入时覆盖输入框内容，避免与默认值拼接。
         private bool _isFirstInput = true;
 
+        // 构造：按当前倍数初始化，构建快捷按钮区与数字键盘区。
         public MultiplierForm(int currentMultiplier)
         {
             this.Text = "倍数选择";
@@ -53,7 +57,7 @@
                     Margin = new Padding(2), // 极小的外边距，让按钮靠紧
                     FlatStyle = FlatStyle.Flat,
                     BackColor = Color.White,
-                    Font = new Font("微软雅黑", 11F),
+                    Font = UiFonts.Get("微软雅黑", 11F),
                     Cursor = Cursors.Hand
                 };
                 btn.FlatAppearance.BorderColor = Color.LightGray;
@@ -82,7 +86,7 @@
             {
                 Text = currentMultiplier.ToString(),
                 TextAlign = HorizontalAlignment.Center,
-                Font = new Font("微软雅黑", 16F),
+                Font = UiFonts.Get("微软雅黑", 16F),
                 BorderStyle = BorderStyle.FixedSingle,
                 // 【核心修复】不用 Fill，用 Anchor 居中，并限制边距，它会自动在行内居中，上下不留大片空白
                 Anchor = AnchorStyles.Left | AnchorStyles.Right,
@@ -163,6 +167,7 @@
             };
         }
 
+        // 创建一个数字键盘按钮（统一外观与点击逻辑）。
         private Button CreateNumButton(string text)
         {
             Button btn = new Button
@@ -172,7 +177,7 @@
                 Margin = new Padding(3), // 从 5 缩小到 3，让键盘更紧凑
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.White,
-                Font = new Font("微软雅黑", 12F),
+                Font = UiFonts.Get("微软雅黑", 12F),
                 Cursor = Cursors.Hand
             };
 
@@ -195,6 +200,7 @@
             return btn;
         }
 
+        // 校验输入为 1—9999 的整数，合法则写入 SelectedMultiplier 并以 OK 关闭，否则提示错误。
         private void ConfirmAndClose(TextBox txtInput)
         {
             string txt = txtInput.Text.Trim();

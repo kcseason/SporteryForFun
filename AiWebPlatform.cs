@@ -1,16 +1,21 @@
+using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
 
 namespace SporteryForFun
 {
+    // 枚举含义：DeepSeek=深度求索、Kimi=月之暗面、Doubao=字节豆包、Wenxin=百度文心；顺序即顶部标签顺序。
     /// <summary>AI 平台枚举：程序内置支持的几家大模型网页。</summary>
     public enum AIPlatform { DeepSeek, Kimi, Doubao, Wenxin }
 
+    // 无实例状态，全部方法为静态，可在任意线程直接调用。
     /// <summary>
     /// AI 网页交互辅助类：从 MainForm 抽离出来的平台相关静态资源与脚本，
     /// 包括各平台“自动填入提示词并发送”的 JS 脚本、平台图标生成、日期中文化等。
     /// </summary>
     public static class AiWebPlatform
     {
+        // 把接口的“2026-12-04”转成“2026年12月04日 周五”这类中文短日期；解析失败时返回原始字符串。
         public static string GetChineseDate(string dateStr)
         {
             // 尝试解析官方返回的日期字符串（如 "2026-12-04"）
@@ -20,10 +25,25 @@ namespace SporteryForFun
             return $"{date.Year}年{date.Month}月{date.Day}日{weekDays[(int)date.DayOfWeek]}";
         }
 
+        // 用 GDI+ 即时绘制 20×20 的平台圆形图标（区分各平台配色与首字/字母），返回 Image 供工具栏按钮使用。
         public static Image GetPlatformIcon(AIPlatform platform)
         {
             string fileName = platform switch { AIPlatform.DeepSeek => "deepseek.png", AIPlatform.Kimi => "kimi.png", AIPlatform.Doubao => "doubao.png", AIPlatform.Wenxin => "wenxin.png", _ => "" };
-            if (File.Exists(fileName)) { try { return Image.FromFile(fileName); } catch { } }
+            // 【修复】改用程序目录的绝对路径（不再依赖当前工作目录）；并复制成独立 Bitmap，避免 Image.FromFile 长期锁定图标文件
+            if (!string.IsNullOrEmpty(fileName))
+            {
+                string iconPath = Path.Combine(AppContext.BaseDirectory, fileName);
+                if (File.Exists(iconPath))
+                {
+                    try
+                    {
+                        using var fs = new FileStream(iconPath, FileMode.Open, FileAccess.Read);
+                        using var original = Image.FromStream(fs);
+                        return new Bitmap(original); // 复制一份，脱离对文件流的依赖
+                    }
+                    catch { }
+                }
+            }
 
             Bitmap bmp = new Bitmap(20, 20);
             using (Graphics g = Graphics.FromImage(bmp))
@@ -50,6 +70,7 @@ namespace SporteryForFun
             return bmp;
         }
 
+        // 注入 DeepSeek 页面的脚本：定位输入框→以原生 setter 赋值→派发 input 事件→轮询后点击发送，多次重试兜底。
         public static string GetDeepSeekJs(string safePrompt) => $@"(function() {{
             const textarea = document.querySelector('#chat-input') || document.querySelector('textarea');
             if (!textarea) return 'no-input';
@@ -68,6 +89,7 @@ namespace SporteryForFun
             }}, 100);
         }})();";
 
+        // 注入 Kimi 页面的脚本：同样走“赋值→派发事件→点击发送”流程，输入框/按钮选择器按 Kimi 页面结构适配。
         public static string GetKimiJs(string safePrompt) => $@"(function() {{
             const editor = document.querySelector('.chat-input-editor') || document.querySelector('[data-lexical-editor=""true""]') || document.querySelector('[contenteditable=""true""][role=""textbox""]') || document.querySelector('div[contenteditable=""true""]');
             if (!editor) return 'no-input';
@@ -87,6 +109,7 @@ namespace SporteryForFun
             }}, 100);
         }})();";
 
+        // 注入豆包页面的脚本：适配豆包富文本编辑区，必要时以回车键兜底触发发送。
         public static string GetDoubaoJs(string safePrompt) => $@"(function() {{
             const editor = document.querySelector('.tiptap.ProseMirror') || document.querySelector('div[contenteditable=""true""]') || document.querySelector('textarea[data-testid=""chat_input_input""]') || document.querySelector('textarea');
             if (!editor) return 'no-input';
@@ -112,6 +135,7 @@ namespace SporteryForFun
             }}, 100);
         }})();";
 
+        // 注入文心页面的脚本：兼容 textarea 与 contenteditable 两类输入控件。
         public static string GetWenxinJs(string safePrompt) => $@"(function() {{
             const input = document.querySelector('#chat-textarea') || document.querySelector('textarea') || document.querySelector('[contenteditable=""true""]');
             if (!input) return 'no-input';

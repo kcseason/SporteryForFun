@@ -6,6 +6,7 @@
     using System.Drawing.Drawing2D;
     using System.Windows.Forms;
 
+    // 单场比赛卡片：展示编号/联赛/时间、球队排名与比分、胜平负与让球赔率，并支持只读模式（历史明细用）。
     /// <summary>
     /// 比赛卡片控件。用于显示单场比赛的赔率、比分输入以及选中状态。
     /// 支持只读模式（用于查看历史记录明细）。
@@ -14,37 +15,58 @@
     {
         #region 1. 属性、事件与字段
 
+        // 本卡片对应的比赛数据模型。
         public MatchModel MatchData { get; set; }
+        // 是否为只读模式（历史记录明细中不允许改赔率选择）。
         public bool IsReadOnly { get; private set; }
 
+        // 当前是否允许编辑比分（决定显示输入框还是只读文本）。
         private bool _isScoreEditable = false; // 标记当前是否允许修改比分
+        // UI 更新中标记：代码写值时抑制 TextChanged 联动，防止递归触发。
         private bool _isUpdatingUI = false;    // 防止代码触发 TextChanged 导致的死循环
 
         // 事件定义
+        // 点击“分析”时触发，携带本场数据。
         public event EventHandler<MatchModel> OnMatchClicked;       // 点击“分析”事件
+        // 赔率选中状态改变时触发，供主窗体刷新底部统计。
         public event EventHandler<MatchModel> OnSelectionChanged;   // 赔率选择改变事件
+        // 点击“资讯”时触发。
         public event EventHandler<MatchModel> OnInfoClicked;        // 点击“资讯”事件
+        // 比分输入变化时触发，携带本卡片。
         public event Action<MatchCardControl> OnScoreChanged;       // 比分改变事件
 
         // --- 控件引用缓存 (优化点：避免使用 Controls.Find 导致性能低下) ---
+        // 编号/联赛/时间标签缓存（避免用 Controls.Find 查找）。
         private Label _lblMatchNum, _lblLeague, _lblTime;
+        // 球队信息区（排名、队名、比分/进程）容器。
         private Panel _pnlTeams;
+        // 球队区各元素标签缓存（主队排名/主队名/VS/比分/冒号/客队名/客队排名）。
         private Label _lblHomeRank, _lblHomeTeam, _lblVs, _lblScoreDisplay, _lblColon, _lblAwayTeam, _lblAwayRank;
+        // 比赛进程标签（如 "43′"、"中场"）。
         private Label _lblPeriod; // 【新增】比赛状态（如：完赛、中场、未开始等）
+        // 进程显示文本；空串表示隐藏（由主窗体 SetPeriodText 按“是否进行中”驱动）。
         private string _periodText = string.Empty; // 由主窗体按记录是否进行中设置；为空则不显示进程
+        // 主/客队比分输入框。
         private TextBox _txtHomeScore, _txtAwayScore;
 
+        // 胜平负三个选项面板。
         private Panel _pnlHadWin, _pnlHadDraw, _pnlHadLose;
+        // 让球胜平负三个选项面板。
         private Panel _pnlHhadWin, _pnlHhadDraw, _pnlHhadLose;
 
         // --- 字体缓存 (优化点：避免高频 new Font 导致 GDI 句柄泄漏) ---
-        private readonly Font _textFont = new Font("微软雅黑", 10F);
-        private readonly Font _oddsFont = new Font("微软雅黑", 11F);
+        // 常规文本字体缓存。
+        private readonly Font _textFont = UiFonts.Get("微软雅黑", 10F);
+        // 赔率字体缓存。
+        private readonly Font _oddsFont = UiFonts.Get("微软雅黑", 11F);
+        // 赔率加粗字体缓存（选中态）。
         private readonly Font _oddsFontBold = new Font("微软雅黑", 11F, FontStyle.Bold);
+        // 文本加粗字体缓存。
         private readonly Font _textFontBold = new Font("微软雅黑", 10F, FontStyle.Bold);
 
         #endregion
 
+        // 构造：开启双缓冲防闪烁，初始化界面并绑定数据。
         public MatchCardControl(MatchModel match, bool readOnly = false)
         {
             // 【核心优化】开启双缓冲和优化绘制，防止动态加载时闪烁
@@ -59,6 +81,7 @@
             BindData();
         }
 
+        // 设置比分是否可编辑：可编辑时显示输入框，否则显示只读文本。
         /// <summary>
         /// 设置比分是否可编辑。如果是，则显示输入框；否则显示文本。
         /// </summary>
@@ -68,6 +91,7 @@
             ArrangeTeams(_pnlTeams);
         }
 
+        // 设置比赛进程文本；由主窗体按“记录是否进行中”传入，空串即隐藏。
         /// <summary>
         /// 设置要显示的比赛进程文本（如 42′ 、中场、完赛）。
         /// 由主窗体按“记录是否进行中”决定：进行中传入进程文本即显示，
@@ -79,6 +103,7 @@
             ArrangeTeams(_pnlTeams);
         }
 
+        // 依据最新数据刷新界面（比分文本、布局与未中赔率的置灰），并避免触发联动事件。
         /// <summary>
         /// 刷新卡片的界面数据（用于比分拉取下来后，更新UI文本框显示）
         /// </summary>
@@ -97,6 +122,7 @@
 
         #region 2. UI 初始化与布局构建
 
+        // 构建卡片整体界面：左侧编号/联赛/时间、中部赔率表格、顶部球队与比分区。
         private void InitializeUI()
         {
             this.Size = new Size(680, 120);
@@ -107,9 +133,9 @@
 
             // ---------- 1. 左侧：比赛编号、联赛、时间 ----------
             Panel leftPanel = new Panel { Dock = DockStyle.Left, Width = 80 };
-            _lblMatchNum = new Label { Name = "lblMatchNum", Font = new Font("微软雅黑", 12F, FontStyle.Bold), Location = new Point(10, 20), AutoSize = true };
-            _lblLeague = new Label { Name = "lblLeague", BackColor = Color.Maroon, ForeColor = Color.White, Font = new Font("微软雅黑", 9F), Location = new Point(10, 45), AutoSize = true, Padding = new Padding(4, 2, 4, 2) };
-            _lblTime = new Label { Name = "lblTime", Font = new Font("微软雅黑", 10F), Location = new Point(10, 70), AutoSize = true };
+            _lblMatchNum = new Label { Name = "lblMatchNum", Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold), Location = new Point(10, 20), AutoSize = true };
+            _lblLeague = new Label { Name = "lblLeague", BackColor = Color.Maroon, ForeColor = Color.White, Font = UiFonts.Get("微软雅黑", 9F), Location = new Point(10, 45), AutoSize = true, Padding = new Padding(4, 2, 4, 2) };
+            _lblTime = new Label { Name = "lblTime", Font = UiFonts.Get("微软雅黑", 10F), Location = new Point(10, 70), AutoSize = true };
             leftPanel.Controls.AddRange(new Control[] { _lblMatchNum, _lblLeague, _lblTime });
 
             // ---------- 2. 中间主体区域 ----------
@@ -124,10 +150,10 @@
                 rightBtnLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 50F));
                 rightBtnLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 50F));
 
-                RoundedButton btnInfo = new RoundedButton { Text = "资讯   ", Dock = DockStyle.Fill, Margin = new Padding(0, 2, 0, 2), Font = new Font("微软雅黑", 9F), Cursor = Cursors.Hand };
+                RoundedButton btnInfo = new RoundedButton { Text = "资讯   ", Dock = DockStyle.Fill, Margin = new Padding(0, 2, 0, 2), Font = UiFonts.Get("微软雅黑", 9F), Cursor = Cursors.Hand };
                 btnInfo.Click += (s, e) => OnInfoClicked?.Invoke(this, this.MatchData);
 
-                RoundedButton btnAnalysis = new RoundedButton { Text = "分析   ", Dock = DockStyle.Fill, Margin = new Padding(0, 2, 0, 2), Font = new Font("微软雅黑", 9F), Cursor = Cursors.Hand };
+                RoundedButton btnAnalysis = new RoundedButton { Text = "分析   ", Dock = DockStyle.Fill, Margin = new Padding(0, 2, 0, 2), Font = UiFonts.Get("微软雅黑", 9F), Cursor = Cursors.Hand };
                 btnAnalysis.Click += (s, e) => OnMatchClicked?.Invoke(this, this.MatchData);
 
                 rightBtnLayout.Controls.Add(btnInfo, 0, 0);
@@ -260,22 +286,22 @@
 
             // 2.3 顶部：球队信息、比分控件
             _pnlTeams = new Panel { Name = "pnlTeams", Dock = DockStyle.Top, Height = 40, BackColor = Color.Transparent };
-            _lblHomeRank = new Label { Name = "lblHomeRank", AutoSize = true, Font = new Font("微软雅黑", 9F), ForeColor = Color.Gray, BackColor = Color.Transparent };
-            _lblHomeTeam = new Label { Name = "lblHomeTeam", AutoSize = true, Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent };
+            _lblHomeRank = new Label { Name = "lblHomeRank", AutoSize = true, Font = UiFonts.Get("微软雅黑", 9F), ForeColor = Color.Gray, BackColor = Color.Transparent };
+            _lblHomeTeam = new Label { Name = "lblHomeTeam", AutoSize = true, Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent };
 
-            _lblVs = new Label { Name = "lblVs", AutoSize = true, Text = " VS ", Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent };
+            _lblVs = new Label { Name = "lblVs", AutoSize = true, Text = " VS ", Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent };
 
             // 比赛进程/完赛标签（字号 9F，蓝色，位于比分左侧）
-            _lblPeriod = new Label { Name = "lblPeriod", AutoSize = true, Text = "", Font = new Font("微软雅黑", 10F, FontStyle.Bold), ForeColor = Color.RoyalBlue, BackColor = Color.Transparent, Visible = false };
+            _lblPeriod = new Label { Name = "lblPeriod", AutoSize = true, Text = "", Font = UiFonts.Get("微软雅黑", 10F, FontStyle.Bold), ForeColor = Color.RoyalBlue, BackColor = Color.Transparent, Visible = false };
 
             // 将比分显示、输入框、冒号的字体调整为 14F 并加粗
-            _lblScoreDisplay = new Label { Name = "lblScoreDisplay", AutoSize = true, Text = "", Font = new Font("微软雅黑", 14F, FontStyle.Bold), ForeColor = Color.Red, BackColor = Color.Transparent, Visible = false };
-            _txtHomeScore = new TextBox { Name = "txtHomeScore", Width = 42, Font = new Font("微软雅黑", 14F, FontStyle.Bold), TextAlign = HorizontalAlignment.Center, Visible = false, BorderStyle = BorderStyle.FixedSingle };
-            _lblColon = new Label { Name = "lblColon", AutoSize = true, Text = " : ", Font = new Font("微软雅黑", 14F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent, Visible = false };
-            _txtAwayScore = new TextBox { Name = "txtAwayScore", Width = 42, Font = new Font("微软雅黑", 14F, FontStyle.Bold), TextAlign = HorizontalAlignment.Center, Visible = false, BorderStyle = BorderStyle.FixedSingle };
+            _lblScoreDisplay = new Label { Name = "lblScoreDisplay", AutoSize = true, Text = "", Font = UiFonts.Get("微软雅黑", 14F, FontStyle.Bold), ForeColor = Color.Red, BackColor = Color.Transparent, Visible = false };
+            _txtHomeScore = new TextBox { Name = "txtHomeScore", Width = 42, Font = UiFonts.Get("微软雅黑", 14F, FontStyle.Bold), TextAlign = HorizontalAlignment.Center, Visible = false, BorderStyle = BorderStyle.FixedSingle };
+            _lblColon = new Label { Name = "lblColon", AutoSize = true, Text = " : ", Font = UiFonts.Get("微软雅黑", 14F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent, Visible = false };
+            _txtAwayScore = new TextBox { Name = "txtAwayScore", Width = 42, Font = UiFonts.Get("微软雅黑", 14F, FontStyle.Bold), TextAlign = HorizontalAlignment.Center, Visible = false, BorderStyle = BorderStyle.FixedSingle };
 
-            _lblAwayTeam = new Label { Name = "lblAwayTeam", AutoSize = true, Font = new Font("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent };
-            _lblAwayRank = new Label { Name = "lblAwayRank", AutoSize = true, Font = new Font("微软雅黑", 9F), ForeColor = Color.Gray, BackColor = Color.Transparent };
+            _lblAwayTeam = new Label { Name = "lblAwayTeam", AutoSize = true, Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.Transparent };
+            _lblAwayRank = new Label { Name = "lblAwayRank", AutoSize = true, Font = UiFonts.Get("微软雅黑", 9F), ForeColor = Color.Gray, BackColor = Color.Transparent };
 
             // 限制只能输入数字
             KeyPressEventHandler onlyDigits = (s, e) => { if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar)) e.Handled = true; };
@@ -311,6 +337,7 @@
             this.Controls.Add(leftPanel);
         }
 
+        // 创建单个赔率选项面板（左侧文字 + 右侧赔率），并绑定点击以切换选中。
         /// <summary>
         /// 创建单个赔率选项面板（包含左侧文字和右侧赔率）
         /// </summary>
@@ -361,6 +388,7 @@
 
         #region 3. 状态更新与逻辑判定
 
+        // 更新置灰状态：先复位颜色；比分录满后把“已选但未猜中”的选项置灰。
         /// <summary>
         /// 更新置灰状态。
         /// 逻辑：先重置所有选项为原始颜色。如果已经填入了完整比分，对于用户【选中但未猜中】的选项进行置灰操作。
@@ -390,6 +418,7 @@
             ApplyGreyIfWrong(_pnlHhadLose, "a", MatchData.SelectedHhad, hhadResult);
         }
 
+        // 把所有赔率面板颜色复位为初始状态（选中红底、未选白底）。
         /// <summary>
         /// 重置所有赔率方块的颜色到初始状态
         /// </summary>
@@ -403,6 +432,7 @@
             SetPanelColor(_pnlHhadLose, "a", true);
         }
 
+        // 若该选项被选中却与真实赛果不符，则把该面板置灰。
         /// <summary>
         /// 如果选中了且没有猜中，将选项置灰
         /// </summary>
@@ -422,6 +452,7 @@
             }
         }
 
+        // 根据选中状态设置单个赔率面板的背景与文字颜色（复用缓存字体）。
         /// <summary>
         /// 根据选中状态，设置单个面板的背景与文字颜色
         /// </summary>
@@ -441,6 +472,7 @@
             lblOdds.Font = isSelected ? _oddsFontBold : _oddsFont;
         }
 
+        // 解析让球数：兼容 "+1"、"-2.0" 等写法，返回整数（无效时按 0 处理）。
         /// <summary>
         /// 安全解析让球数（兼容带加号、带小数点的负数情况，例如 "-2.0", "+1"）
         /// </summary>
@@ -457,6 +489,7 @@
 
         #region 4. 数据绑定与布局重排
 
+        // 重排顶部球队信息：以中间 VS/比分为轴心向两侧依次排布，并把进程文本纳入同一布局。
         /// <summary>
         /// 重新排列顶部“球队信息”的行。
         /// 以中间的 VS 或 比分为绝对中心轴，两边球队信息分别向外延展。
@@ -552,6 +585,7 @@
             _lblAwayRank.Location = new Point(_lblAwayTeam.Right + 2, centerY - _lblAwayRank.Height / 2 + 3);
         }
 
+        // 绑定初始数据：队名、排名、联赛底色、比分初值与各赔率。
         /// <summary>
         /// 初始化绑定数据（由构造函数调用）
         /// </summary>
@@ -598,6 +632,7 @@
             UpdateOddsGreyedOutState();
         }
 
+        // 给指定赔率 Label 设置文本并刷新颜色（经缓存面板反查 Label）。
         /// <summary>
         /// 设置单个赔率 Label 的文本并触发颜色刷新
         /// </summary>
@@ -628,8 +663,10 @@
     /// </summary>
     public class RoundedButton : Button
     {
+        // 圆角半径（像素）。
         public int CornerRadius = 6;
 
+        // 构造：启用双缓冲并绑定尺寸变化以更新圆角区域。
         public RoundedButton()
         {
             this.FlatStyle = FlatStyle.Flat;
@@ -638,11 +675,12 @@
             this.BackColor = Color.White;
             this.ForeColor = Color.Black;
             this.Cursor = Cursors.Hand;
-            this.Font = new Font("微软雅黑", 9F);
+            this.Font = UiFonts.Get("微软雅黑", 9F);
 
             this.SizeChanged += (s, e) => UpdateRegion();
         }
 
+        // 按当前尺寸与圆角半径重建按钮的 Region（圆角外形）。
         private void UpdateRegion()
         {
             if (this.Width > 0 && this.Height > 0)

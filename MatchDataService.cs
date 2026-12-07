@@ -1,8 +1,12 @@
+using System.Collections.Concurrent;
 using System.Globalization;
+using System.Linq;
 using System.Text.Json;
+using System.Threading;
 
 namespace SporteryForFun
 {
+    // 赛事数据服务（静态数据访问层）：赛程拉取解析、实时比分、积分榜查询与队名模糊匹配；不含任何 UI 逻辑。
     /// <summary>
     /// 赛事数据服务：从 MainForm 抽离出来的数据访问层（网络请求 + 解析 + 缓存）。
     /// 不接触任何界面控件，所有方法均为静态，便于在后台线程直接调用。
@@ -11,13 +15,23 @@ namespace SporteryForFun
     public static class MatchDataService
     {
         // ------ 静态资源与缓存 ------
+        // 复用的 HttpClient，用于请求比分与积分榜（静态以复用连接）。
         private static readonly HttpClient _scoreHttpClient = new HttpClient();
-        private static readonly Dictionary<string, string> _dailyJsonCache = new Dictionary<string, string>();
-        private static readonly Dictionary<string, int> _leagueIdCache = new Dictionary<string, int>();
-        /// <summary>联赛名称 -> 积分榜数据 的缓存，供界面层读取复用，避免重复请求。</summary>
-        public static readonly Dictionary<string, List<QiuXiaoCeTeamStanding>> StandingsCache = new Dictionary<string, List<QiuXiaoCeTeamStanding>>();
-        private static bool _isPreloadingStandings = false;
+        // 【修复】当日赛程 JSON 缓存改用线程安全字典，避免 UI 线程与后台线程并发读写时抛异常。
+        private static readonly ConcurrentDictionary<string, string> _dailyJsonCache = new ConcurrentDictionary<string, string>();
+        // 当日赛程 JSON 缓存的容量上限：超过后清理旧日期，防止长期运行内存无界增长。
+        private const int DailyJsonCacheCapacity = 32;
+        // 【修复】联赛 Id 缓存改用线程安全字典。
+        private static readonly ConcurrentDictionary<string, int> _leagueIdCache = new ConcurrentDictionary<string, int>();
+        // 联赛名称→积分榜数据 的缓存，供界面层读取复用。
+        /// <summary>联赛名称 -> 积分榜数据 的缓存，供界面层读取复用，避免重复请求（线程安全）。</summary>
+        public static readonly ConcurrentDictionary<string, List<QiuXiaoCeTeamStanding>> StandingsCache = new ConcurrentDictionary<string, List<QiuXiaoCeTeamStanding>>();
+        // 【修复】预加载进行中标记：改用 int + Interlocked 原子操作，防止并发重复触发。
+        private static int _isPreloadingStandings = 0;
+        // 积分榜预加载时，两个联赛之间的间隔（毫秒），用于规避球小策接口限流。
+        private const int StandingsPreloadDelayMs = 1500;
 
+        // 把接口 JSON 递归遍历出的比赛节点解析为 MatchModel 列表（含 HAD/HHAD 赔率），并按编号排序。
         public static List<MatchModel> ParseMatches(JsonElement element)
         {
             var results = new List<JsonElement>();
@@ -74,6 +88,7 @@ namespace SporteryForFun
             return matches.OrderBy(x => x.MatchNum).ToList();
         }
 
+        // 递归遍历 JSON，收集所有含 matchId 的比赛节点。
         private static void Walk(JsonElement element, List<JsonElement> results)
         {
             if (element.ValueKind == JsonValueKind.Object)
@@ -86,9 +101,25 @@ namespace SporteryForFun
             else if (element.ValueKind == JsonValueKind.Array) foreach (var item in element.EnumerateArray()) Walk(item, results);
         }
 
+        // 安全读取字符串属性：非字符串或缺失返回 null。
         private static string GetStr(JsonElement element, string propName) => element.TryGetProperty(propName, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        // 安全读取数值属性并转为字符串：非数值或缺失返回 null。
         private static string GetNumber(JsonElement element, string propName) => element.TryGetProperty(propName, out var v) && v.ValueKind == JsonValueKind.Number ? v.ToString() : null;
 
+        // 【新增】安全读取“字符串或数值”属性：字符串原样返回、数值转文本，缺失或其它类型返回 null。
+        // 用于第三方比分接口：既能兼容字段缺失（不抛 KeyNotFoundException），也能容忍比分是数字或字符串两种形态。
+        private static string GetStrOrNumber(JsonElement element, string propName)
+        {
+            if (!element.TryGetProperty(propName, out var v)) return null;
+            return v.ValueKind switch
+            {
+                JsonValueKind.String => v.GetString(),
+                JsonValueKind.Number => v.ToString(),
+                _ => null
+            };
+        }
+
+        // 队名模糊匹配（忽略空格/简繁/后缀差异），用于把接口比赛与本地记录对应。
         /// <summary>
         /// 【新增】改进的队名模糊匹配
         /// </summary>
@@ -117,6 +148,7 @@ namespace SporteryForFun
             return false;
         }
 
+        // 队名匹配辅助：去除“队”“FC”等干扰后缀后比对（含几组特例映射）。
         /// <summary>
         /// 队名匹配辅助方法（处理简繁体、后缀差异，如“队”、“FC”）
         /// </summary>
@@ -129,14 +161,22 @@ namespace SporteryForFun
             string cleanLocal = localName.Replace("队", "").Replace("FC", "").Replace(" ", "").Replace("日尔曼", "日耳曼");
             string cleanThird = thirdName.Replace("队", "").Replace("FC", "").Replace(" ", "").Replace("日尔曼", "日耳曼");
 
-            if (cleanLocal.Equals("莱比锡红牛") || cleanThird.Equals("RB莱比锡") && cleanThird.Equals("莱比锡红牛") || cleanThird.Equals("RB莱比锡"))
-                return true;
-            if (cleanLocal.Equals("曼彻斯特联") || cleanThird.Equals("曼联") && cleanThird.Equals("曼彻斯特联") || cleanThird.Equals("曼联"))
+            // 【修复】原写法因 && 优先级高于 || 导致中间项恒为假、特例匹配失效且不对称
+            //（甚至会把任意一方是 "RB莱比锡" 的情况都判为命中）。改为“两队名指向同一支球队”的对称判断，并忽略大小写。
+            bool IsLeipzig(string s) => s.Equals("莱比锡红牛", StringComparison.OrdinalIgnoreCase) || s.Equals("RB莱比锡", StringComparison.OrdinalIgnoreCase);
+            bool IsManUtd(string s) => s.Equals("曼彻斯特联", StringComparison.OrdinalIgnoreCase) || s.Equals("曼联", StringComparison.OrdinalIgnoreCase);
+            bool IsAerweika(string s) => s.Equals("阿尔维卡", StringComparison.OrdinalIgnoreCase) || s.Equals("艾华卡", StringComparison.OrdinalIgnoreCase);
+            bool IsMoleilunsi(string s) => s.Equals("摩雷伦斯", StringComparison.OrdinalIgnoreCase) || s.Equals("莫雷拉人", StringComparison.OrdinalIgnoreCase);
+            if ((IsLeipzig(cleanLocal) && IsLeipzig(cleanThird)) || 
+                (IsManUtd(cleanLocal) && IsManUtd(cleanThird)) ||
+               (IsAerweika(cleanLocal) && IsAerweika(cleanThird)) ||
+               (IsMoleilunsi(cleanLocal) && IsMoleilunsi(cleanThird)))
                 return true;
 
             return cleanLocal.Contains(cleanThird) || cleanThird.Contains(cleanLocal);
         }
 
+        // 为一条记录拉取实时/完赛比分并按队名匹配回填（含比赛进程）；useCache=false 时强制走网络取最新。
         /// <summary>
         /// 尝试获取比赛实时/完赛比分并填入。
         /// </summary>
@@ -173,6 +213,12 @@ namespace SporteryForFun
                         string url = $"https://bifen4pc.qiumibao.com/json/{date}/list.htm";
                         json = await _scoreHttpClient.GetStringAsync(url);
                         _dailyJsonCache[date] = json; // 写入缓存（自动刷新时不会命中，保证每次都取最新）
+                        // 【修复】容量保护：超过上限时移除其它日期，防止长期运行内存无界增长
+                        if (_dailyJsonCache.Count > DailyJsonCacheCapacity)
+                        {
+                            foreach (var staleKey in _dailyJsonCache.Keys.Where(k => k != date).ToList())
+                                _dailyJsonCache.TryRemove(staleKey, out _);
+                        }
                     }
 
                     using var doc = JsonDocument.Parse(json);
@@ -185,12 +231,14 @@ namespace SporteryForFun
                         // 只处理足球
                         if (matchElem.TryGetProperty("type", out var type) && type.GetString() != "football") continue;
 
-                        string thirdHome = matchElem.GetProperty("home_team").GetString() ?? "";
-                        string thirdVisit = matchElem.GetProperty("visit_team").GetString() ?? "";
+                        // 【修复】改用安全取值：某条比赛缺字段不再抛 KeyNotFoundException 而中断“该日期之后所有比赛”的刷新；
+                        // 同时兼容比分字段为数字或字符串两种返回形态。
+                        string thirdHome = GetStrOrNumber(matchElem, "home_team") ?? "";
+                        string thirdVisit = GetStrOrNumber(matchElem, "visit_team") ?? "";
 
-                        string homeScoreStr = matchElem.GetProperty("home_score").GetString() ?? "";
-                        string visitScoreStr = matchElem.GetProperty("visit_score").GetString() ?? "";
-                        string period = matchElem.GetProperty("period_cn").GetString() ?? "";
+                        string homeScoreStr = GetStrOrNumber(matchElem, "home_score") ?? "";
+                        string visitScoreStr = GetStrOrNumber(matchElem, "visit_score") ?? "";
+                        string period = GetStrOrNumber(matchElem, "period_cn") ?? "";
 
                         // 如果有比分，才进行匹配
                         if (string.IsNullOrEmpty(homeScoreStr) || string.IsNullOrEmpty(visitScoreStr)) continue;
@@ -232,13 +280,14 @@ namespace SporteryForFun
             }
         }
 
+        // 后台空闲时预加载各联赛积分榜到缓存（每个联赛间隔 1.5 秒，避免限流），不触碰 UI。
         /// <summary>
         /// 【新增】后台空闲时，预加载所有涉及联赛的积分榜数据
         /// </summary>
         public static async Task PreloadStandingsCacheAsync(IEnumerable<string> leagues)
         {
-            if (_isPreloadingStandings) return;
-            _isPreloadingStandings = true;
+            // 【修复】用 Interlocked 原子抢占标记，避免并发重复进入预加载
+            if (Interlocked.CompareExchange(ref _isPreloadingStandings, 1, 0) != 0) return;
 
             try
             {
@@ -258,7 +307,7 @@ namespace SporteryForFun
                     }
 
                     // 【关键】每次请求后停顿 1.5 秒，防止频繁请求被球小策 API 限流，也避免瞬间占用大量网络带宽
-                    await Task.Delay(1500);
+                    await Task.Delay(StandingsPreloadDelayMs);
                 }
             }
             catch (Exception ex)
@@ -268,10 +317,11 @@ namespace SporteryForFun
             }
             finally
             {
-                _isPreloadingStandings = false;
+                Interlocked.Exchange(ref _isPreloadingStandings, 0); // 释放预加载标记
             }
         }
 
+        // 纯网络获取指定联赛的积分榜数据（先查联赛 Id，再取积分榜），不含 UI 操作。
         /// <summary>
         /// 【新增】纯粹从 API 拉取积分榜数据的逻辑（不包含任何 UI 操作）
         /// </summary>
