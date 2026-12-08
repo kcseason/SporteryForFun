@@ -2,6 +2,9 @@
 {
     using System;
     using System.Collections.Generic;
+    // 【新增】引入该命名空间以使用 Browsable / DesignerSerializationVisibility 特性，
+    // 用于阻止 WinForms 设计器序列化委托类型的公共属性（见下方 BeforeAddSelection）。
+    using System.ComponentModel;
     using System.Drawing;
     using System.Drawing.Drawing2D;
     using System.Windows.Forms;
@@ -16,6 +19,7 @@
         #region 1. 属性、事件与字段
 
         // 本卡片对应的比赛数据模型。
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public MatchModel MatchData { get; set; }
         // 是否为只读模式（历史记录明细中不允许改赔率选择）。
         public bool IsReadOnly { get; private set; }
@@ -37,6 +41,14 @@
         // 【新增】“新增选中”前的校验回调：当本卡片由“未选中任意结果”变为“选中”时调用。
         // 返回 true 允许选中、false 阻止本次选中（由主窗体实现“最多可选 N 场”等限制）。
         // 参数为触发本次判断的卡片自身；为 null 时不作限制。
+        // 【修复】该属性为“选号前校验回调”，仅供主窗体在运行时用代码赋值，不需要出现在设计器里。
+        // 由于 Func<MatchCardControl, bool> 是委托类型，WinForms 设计器无法为其生成序列化代码，
+        // 若不加以下两个特性，打开窗体设计器时会报：
+        // “属性 BeforeAddSelection 没有为其属性内容配置代码序列化”。
+        //   Browsable(false)                       —— 不在设计器属性窗口显示；
+        //   DesignerSerializationVisibility.Hidden —— 禁止设计器对属性内容做代码序列化。
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public Func<MatchCardControl, bool> BeforeAddSelection { get; set; }
 
         // --- 控件引用缓存 (优化点：避免使用 Controls.Find 导致性能低下) ---

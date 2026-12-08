@@ -23,7 +23,7 @@
         // 上一次按下二元运算符时暂存的左操作数。
         private decimal _storedValue = 0m;
         // 当前待执行的二元运算符：+ - × ÷，为空表示尚无待执行运算。
-        private string _pendingOperator = null;
+        private string _pendingOperator;
         // 是否处于“等待输入新数字”状态：按下运算符或等号后为 true，下一次输入数字会清空当前显示重新开始。
         private bool _isNewEntry = true;
         // 当前显示屏上的文本是否为运算结果（用于决定按运算符时是否直接连锁计算）。
@@ -351,7 +351,7 @@
         {
             _currentValue = 0m;
             _storedValue = 0m;
-            _pendingOperator = null;
+            _pendingOperator = string.Empty;
             _isNewEntry = true;
             _isResultDisplayed = false;
             _hasError = false;
@@ -436,7 +436,7 @@
 
             _currentValue = result;
             ShowValue(result);
-            _pendingOperator = null;
+            _pendingOperator = string.Empty;
             _isNewEntry = true;
             _isResultDisplayed = true;
 
@@ -446,7 +446,7 @@
         }
 
         // 连续按等号时使用的上一次运算符与右操作数。
-        private string _lastRepeatOp = null;
+        private string _lastRepeatOp = string.Empty;
         private decimal _lastRepeatOperand = 0m;
         private bool _canRepeatEquals = false;
 

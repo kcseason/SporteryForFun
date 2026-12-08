@@ -134,7 +134,7 @@ public class OcrBoxPoint
 
 public class OcrTextBlock
 {
-    public List<OcrBoxPoint> BoxPoints { get; set; }
+    public List<OcrBoxPoint>? BoxPoints { get; set; }
     public double Score { get; set; }
-    public string Text { get; set; }
+    public string? Text { get; set; }
 }

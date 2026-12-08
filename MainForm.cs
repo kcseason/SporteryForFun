@@ -120,7 +120,7 @@ namespace SporteryForFun
         // 是否处于“修改”编辑态（编辑态下暂停后台自动取分）。
         private bool _isEditingRecord = false;
         // 计算器窗体单例：已打开时重复点击只前置激活，避免弹出多个实例。
-        private CalculatorForm _calculatorForm = null;
+        private CalculatorForm _calculatorForm;
 
         // ------ 右侧明细：后台自动获取比分（仅“进行中”的记录，每 1 分钟一次）------
         // 后台自动获取比分的定时器（1 分钟一次）。
@@ -128,7 +128,7 @@ namespace SporteryForFun
         // 是否正在执行一次自动取分，用于防重入。
         private bool _isAutoFetchingScores = false;
         // 取分进行中被请求“立即刷新”的记录，结束后补刷一次。
-        private HistoryModel _pendingImmediateTarget = null; // 上一次获取未结束期间被请求补刷的记录
+        private HistoryModel _pendingImmediateTarget; // 上一次获取未结束期间被请求补刷的记录
         // 自动获取比分的时间间隔（毫秒），即 1 分钟。
         private const int AutoScoreIntervalMs = 60000; // 自动获取比分的时间间隔：1 分钟
 
@@ -150,7 +150,7 @@ namespace SporteryForFun
         // 当前资讯面板对应的比赛，用于切换/刷新。
         private MatchModel _currentInfoMatch;      // 【新增】记录当前资讯所属的比赛
         // 待发送的 AI 提示词：跨页面导航时先缓存，加载完成后再注入。
-        private string _pendingPrompt = null;
+        private string _pendingPrompt = string.Empty;
 
         // ------ 核心业务数据 ------
         // 左侧全部比赛卡片集合（选号业务的数据源）。
@@ -386,7 +386,7 @@ namespace SporteryForFun
             // 【新增】监听 Tab 切换事件
             infoTabControl.SelectedIndexChanged += async (s, e) =>
             {
-                if (infoTabControl.SelectedTab.Text == "排名" && _currentInfoMatch != null)
+                if (infoTabControl.SelectedTab?.Text == "排名" && _currentInfoMatch != null)
                 {
                     await LoadStandingsAsync(_currentInfoMatch);
                 }
@@ -439,16 +439,16 @@ namespace SporteryForFun
             dgvStandings.Columns.Add("goals_diff", "净胜球");
             dgvStandings.Columns.Add("points", "积分");
 
-            dgvStandings.Columns["rank"].FillWeight = 8;
-            dgvStandings.Columns["team_name"].FillWeight = 30;
-            dgvStandings.Columns["matches_played"].FillWeight = 8;
-            dgvStandings.Columns["wins"].FillWeight = 8;
-            dgvStandings.Columns["draws"].FillWeight = 8;
-            dgvStandings.Columns["losses"].FillWeight = 8;
-            dgvStandings.Columns["goals_for"].FillWeight = 10;
-            dgvStandings.Columns["goals_against"].FillWeight = 10;
-            dgvStandings.Columns["goals_diff"].FillWeight = 10;
-            dgvStandings.Columns["points"].FillWeight = 10;
+            dgvStandings?.Columns["rank"]?.FillWeight = 8;
+            dgvStandings?.Columns["team_name"]?.FillWeight = 30;
+            dgvStandings?.Columns["matches_played"]?.FillWeight = 8;
+            dgvStandings?.Columns["wins"]?.FillWeight = 8;
+            dgvStandings?.Columns["draws"]?.FillWeight = 8;
+            dgvStandings?.Columns["losses"]?.FillWeight = 8;
+            dgvStandings?.Columns["goals_for"]?.FillWeight = 10;
+            dgvStandings?.Columns["goals_against"]?.FillWeight = 10;
+            dgvStandings?.Columns["goals_diff"]?.FillWeight = 10;
+            dgvStandings?.Columns["points"]?.FillWeight = 10;
 
             foreach (DataGridViewColumn col in dgvStandings.Columns)
             {
@@ -841,7 +841,7 @@ namespace SporteryForFun
         }
 
         // “只看已选”勾选变化：切换场次列表的显示范围。
-        private void ChkOnlySelected_CheckedChanged(object sender, EventArgs e)
+        private void ChkOnlySelected_CheckedChanged(object? sender, EventArgs? e)
         {
             bool onlySel = chkOnlySelected.Checked;
             foreach (Control ctrl in matchListPanel.Controls)
@@ -2205,9 +2205,9 @@ namespace SporteryForFun
                     if (cmbTags.SelectedItem == null) return;
                     string tag = cmbTags.SelectedItem.ToString();
                     int start = txtTemplate.SelectionStart;
-                    txtTemplate.Text = txtTemplate.Text.Insert(start, tag);
-                    txtTemplate.SelectionStart = start + tag.Length;
-                    txtTemplate.Focus();
+                    txtTemplate.Text = txtTemplate?.Text?.Insert(start, tag);
+                    txtTemplate?.SelectionStart = start + tag.Length;
+                    txtTemplate?.Focus();
                 };
 
                 leftPanel.Controls.Add(cmbTags);

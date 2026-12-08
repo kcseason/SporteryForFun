@@ -342,9 +342,9 @@ namespace SporteryForFun
                     var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
                     var resp1 = JsonSerializer.Deserialize<QiuXiaoCeLeagueResponse>(json1, options);
 
-                    if (resp1?.data == null || resp1.data.Count == 0) return null;
+                    if (resp1?.Data == null || resp1.Data.Count == 0) return null;
 
-                    leagueId = resp1.data[0].league_id;
+                    leagueId = resp1.Data[0].League_id;
                     _leagueIdCache[leagueName] = leagueId;
                 }
 

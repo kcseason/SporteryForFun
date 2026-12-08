@@ -7,19 +7,19 @@ namespace SporteryForFun
     public class QiuXiaoCeLeagueResponse
     {
         public bool success { get; set; }
-        public List<QiuXiaoCeLeagueItem> data { get; set; }
+        public List<QiuXiaoCeLeagueItem>? Data { get; set; }
     }
     public class QiuXiaoCeLeagueItem
     {
-        public int league_id { get; set; }
-        public string name_zh { get; set; }
-        public string name_en { get; set; }
+        public int League_id { get; set; }
+        public string Name_zh { get; set; }
+        public string Name_en { get; set; }
     }
 
     public class QiuXiaoCeStandingsResponse
     {
         public bool success { get; set; }
-        public List<QiuXiaoCeTeamStanding> data { get; set; }
+        public List<QiuXiaoCeTeamStanding>? data { get; set; }
     }
     public class QiuXiaoCeTeamStanding
     {
