@@ -173,6 +173,8 @@ namespace SporteryForFun
         private const string PoolCodes = "had,hhad,crs";
         // 数据库文件路径。
         private const string DbPath = "sqliteDb.db";
+        // 【新增】选号时允许同时选中的最大场次数（过关方式最多 8 串 1）。
+        private const int MaxSelectableMatches = 8;
         // 复用同一个 HttpClient 请求赛程（静态，避免频繁创建导致连接/端口耗尽）。
         private static readonly HttpClient _httpClient = new HttpClient();
 
@@ -805,7 +807,7 @@ namespace SporteryForFun
         {
             try
             {
-                var selectedMatches = _allCards.Where(c => c.MatchData.SelectedHad.Count > 0 || c.MatchData.SelectedHhad.Count > 0).Select(c => c.MatchData).ToList();
+                var selectedMatches = _allCards.Where(c => HasAnySelection(c.MatchData)).Select(c => c.MatchData).ToList();
                 if (selectedMatches.Count == 0) { MessageBox.Show("请先选择至少一场比赛的结果", "提示"); return; }
                 if (string.IsNullOrEmpty(_currentPassType)) { MessageBox.Show("请先选择过关方式", "提示"); return; }
 
@@ -851,7 +853,7 @@ namespace SporteryForFun
                     {
                         foreach (MatchCardControl card in cardsPanel.Controls.OfType<MatchCardControl>())
                         {
-                            if (!onlySel || (card.MatchData.SelectedHad.Count > 0 || card.MatchData.SelectedHhad.Count > 0))
+                            if (!onlySel || HasAnySelection(card.MatchData))
                                 card.Visible = true;
                             else
                                 card.Visible = false;
@@ -867,7 +869,7 @@ namespace SporteryForFun
         /// </summary>
         public void UpdateBottomPanel(bool forceResetPassType = false)
         {
-            var selectedMatches = _allCards.Where(c => c.MatchData.SelectedHad.Count > 0 || c.MatchData.SelectedHhad.Count > 0).ToList();
+            var selectedMatches = _allCards.Where(c => HasAnySelection(c.MatchData)).ToList();
             int matchCount = selectedMatches.Count;
 
             // 如果未选择任何比赛，收缩底部面板
@@ -923,18 +925,28 @@ namespace SporteryForFun
         }
 
 
+        // 【新增】判断某场比赛是否已选中至少一个赔率结果。
+        // 对 SelectedHad / SelectedHhad 为 null 的情况做防御：集合约定为非 null，
+        // 但历史记录反序列化等场景下仍可能为 null，直接取 .Count 会抛 NullReferenceException。
+        private static bool HasAnySelection(MatchModel m)
+        {
+            return m != null &&
+                   ((m.SelectedHad != null && m.SelectedHad.Count > 0) ||
+                    (m.SelectedHhad != null && m.SelectedHhad.Count > 0));
+        }
+
         // 统计“至少选择了一个结果”的场次数量。
-        private int GetSelectedMatchCount() => _allCards.Count(c => c.MatchData.SelectedHad.Count > 0 || c.MatchData.SelectedHhad.Count > 0);
+        private int GetSelectedMatchCount() => _allCards.Count(c => HasAnySelection(c.MatchData));
 
         // 判断“仅 1 场且该场支持单关”是否成立，用于决定是否允许“单关”。
         private bool CheckHasSingle()
         {
-            var selectedMatches = _allCards.Where(c => c.MatchData.SelectedHad.Count > 0 || c.MatchData.SelectedHhad.Count > 0).ToList();
+            var selectedMatches = _allCards.Where(c => HasAnySelection(c.MatchData)).ToList();
             if (selectedMatches.Count == 1)
             {
                 var match = selectedMatches[0].MatchData;
-                if (match.SelectedHad.Count > 0 && match.HadIsSingle) return true;
-                if (match.SelectedHhad.Count > 0 && match.HhadIsSingle) return true;
+                if (match.SelectedHad != null && match.SelectedHad.Count > 0 && match.HadIsSingle) return true;
+                if (match.SelectedHhad != null && match.SelectedHhad.Count > 0 && match.HhadIsSingle) return true;
             }
             return false;
         }
@@ -2062,6 +2074,7 @@ namespace SporteryForFun
                             card.OnMatchClicked += Card_OnMatchClicked;
                             card.OnSelectionChanged += Card_OnSelectionChanged;
                             card.OnInfoClicked += Card_OnInfoClicked;
+                            card.BeforeAddSelection = CanSelectCard; // 【新增】选号前限制最多可选场次
                             cardsPanel.Controls.Add(card);
                             _allCards.Add(card);
                         }
@@ -2092,6 +2105,22 @@ namespace SporteryForFun
 
         // 赔率选择变化回调：刷新底部选号统计面板。
         private void Card_OnSelectionChanged(object sender, MatchModel match) => UpdateBottomPanel();
+
+        // 【新增】选号前的场次数校验：某场比赛由“未选中”变为“选中”时回调。
+        // 作用：当已选场次达到上限（MaxSelectableMatches）时，弹出提示并阻止本次选中。
+        // 返回 true 允许选中；返回 false 阻止选中（由卡片自行取消本次选择）。
+        private bool CanSelectCard(MatchCardControl card)
+        {
+            // 当前已选中的场次数（不含正在新增的这一场）
+            int selectedCount = GetSelectedMatchCount();
+            if (selectedCount >= MaxSelectableMatches)
+            {
+                MessageBox.Show($"可选场次最多为 {MaxSelectableMatches} 场，请取消其他场次重新选择。",
+                    "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+            return true;
+        }
 
         #endregion
 

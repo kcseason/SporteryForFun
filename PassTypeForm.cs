@@ -31,10 +31,10 @@
             if (actualOptionCount <= 0) actualOptionCount = 1;
 
             int rowCount = (int)Math.Ceiling((double)actualOptionCount / 4.0);
-            // 基础高度 80，每增加一行增加 65 像素
-            int dynamicHeight = Math.Min(600, 80 + rowCount * 65);
+            // 基础高度 80，每增加一行增加 85 像素
+            int dynamicHeight = Math.Min(600, 80 + rowCount * 85);
 
-            this.Size = new Size(500, Math.Max(200, dynamicHeight)); // 最小高度 200
+            this.Size = new Size(400, Math.Max(200, dynamicHeight)); // 最小高度 200
 
             // 使用流式布局自动排列按钮
             FlowLayoutPanel panel = new FlowLayoutPanel

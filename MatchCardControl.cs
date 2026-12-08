@@ -34,6 +34,10 @@
         public event EventHandler<MatchModel> OnInfoClicked;        // 点击“资讯”事件
         // 比分输入变化时触发，携带本卡片。
         public event Action<MatchCardControl> OnScoreChanged;       // 比分改变事件
+        // 【新增】“新增选中”前的校验回调：当本卡片由“未选中任意结果”变为“选中”时调用。
+        // 返回 true 允许选中、false 阻止本次选中（由主窗体实现“最多可选 N 场”等限制）。
+        // 参数为触发本次判断的卡片自身；为 null 时不作限制。
+        public Func<MatchCardControl, bool> BeforeAddSelection { get; set; }
 
         // --- 控件引用缓存 (优化点：避免使用 Controls.Find 导致性能低下) ---
         // 编号/联赛/时间标签缓存（避免用 Controls.Find 查找）。
@@ -361,15 +365,36 @@
                 EventHandler cellClick = (s, e) =>
                 {
                     if (lblOdds.Text == "-" || string.IsNullOrEmpty(lblOdds.Text)) return;
+
+                    // 【修复】先只读取当前集合、判断本次点击是“取消已有选择”还是“新增选择”，
+                    // 不在这个阶段就把 SelectedHad / SelectedHhad 置为 null。
+                    // Model 的约定是这两个集合恒为非 null 的 List（默认 new List<string>()），
+                    // 一旦被置 null，UpdateBottomPanel 等处的 .Count 会抛 NullReferenceException。
                     List<string> selectedList = isHhad ? MatchData.SelectedHhad : MatchData.SelectedHad;
+                    bool alreadySelected = selectedList != null && selectedList.Contains(optionCode);
+
+                    if (!alreadySelected)
+                    {
+                        // 本次为“新增选中”：若本卡片此前没有任何选中结果，说明选号场次数将 +1，
+                        // 需要先询问外部是否允许（例如“最多 8 场”限制）。
+                        // 【修复】校验放在改动任何数据之前；被拒绝时直接返回：
+                        // 既不写入选择、也不把集合置为 null（保持“未选中”时的空集合状态）。
+                        bool cardHasAnySelection =
+                            (MatchData.SelectedHad != null && MatchData.SelectedHad.Count > 0) ||
+                            (MatchData.SelectedHhad != null && MatchData.SelectedHhad.Count > 0);
+                        if (!cardHasAnySelection && BeforeAddSelection != null && !BeforeAddSelection(this))
+                            return;
+                    }
+
+                    // 兜底：集合为 null 时补建，确保后续始终按“非 null 集合”使用
                     if (selectedList == null)
                     {
                         selectedList = new List<string>();
                         if (isHhad) MatchData.SelectedHhad = selectedList;
                         else MatchData.SelectedHad = selectedList;
                     }
-                    bool isSelected = selectedList.Contains(optionCode);
-                    if (isSelected) selectedList.Remove(optionCode);
+
+                    if (alreadySelected) selectedList.Remove(optionCode);
                     else selectedList.Add(optionCode);
 
                     BindOptionData(lblOdds.Name, optionCode, isHhad, lblOdds.Text);

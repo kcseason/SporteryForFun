@@ -681,7 +681,7 @@
                 case Keys.Back:
                     HandleButton("←");
                     e.Handled = true;
-                    e.SuppressKey   Press = true;
+                    e.SuppressKeyPress = true;
                     break;
             }
         }
