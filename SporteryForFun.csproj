@@ -21,4 +21,10 @@
     <PackageReference Include="PaddleOCRSharp" Version="6.2.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Update="Rx9MatchCardControl.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+  </ItemGroup>
+
 </Project>

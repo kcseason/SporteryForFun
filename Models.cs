@@ -93,7 +93,7 @@ namespace SporteryForFun
         /// <summary> 客队实际比分（null表示未录入） </summary>
         public int? AwayScore { get; set; }
         // 比赛进程文本（如 "43′"、"中场"、"完赛"）；仅“进行中”的记录会显示。
-        public string Period { get; set; } 
+        public string Period { get; set; }
         #endregion
 
         #region 辅助方法
@@ -172,6 +172,90 @@ namespace SporteryForFun
 
         // 是否标记为“正式”方案；左侧统计栏与“正式”徽章只针对该值为 true 的记录。
         public bool IsFinal { get; set; } = false;
+
+        // 玩法类型："jc"（默认，竞彩足球过关）或 "rx9"（胜负彩任选9场）。
+        // 旧数据反序列化后该字段为 null，按竞彩 (jc) 处理，保证历史记录行为不变。
+        /// <summary> 玩法类型：null/"jc"=竞彩足球；"rx9"=任选9场 </summary>
+        public string GameType { get; set; }
+
+        // 任选9场所属期号（如 "26181"）；竞彩记录为 null。
+        /// <summary> 任选9场期号（仅 GameType=="rx9" 时有值） </summary>
+        public string TermNum { get; set; }
+
+        // 便捷判定：本条记录是否为“任选9场”方案。
+        [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+        public bool IsRx9 => string.Equals(GameType, "rx9", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // 任选9场（胜负彩）单场比赛模型：来源于官方 getFootBallMatchV1.qry(param=90,0) 接口。
+    // 与竞彩 MatchModel 独立，避免让球、单关等竞彩专属字段污染任选9场语义。
+    /// <summary>
+    /// 任选9场单场比赛模型：期号、场次、联赛、主客队、参考固定奖金与赛果。
+    /// </summary>
+    public class Rx9MatchModel : BasicModel
+    {
+        // 所属期号（如 "26181"）。
+        public string TermNum { get; set; }
+        // 场次序号（接口 matchNum，1~14）。
+        public int MatchNum { get; set; }
+        // 联赛简称（接口 matchName，如“欧罗巴”）。
+        public string LeagueAbbName { get; set; }
+        // 主队全称（masterTeamAllName）。
+        public string HomeTeamName { get; set; }
+        // 客队全称（guestTeamAllName）。
+        public string AwayTeamName { get; set; }
+        // 主队简称（masterTeamName，界面空间受限时使用）。
+        public string HomeTeamAbbName { get; set; }
+        // 客队简称（guestTeamName）。
+        public string AwayTeamAbbName { get; set; }
+        // 比赛日期（接口 startTime，yyyy-MM-dd）。
+        public string MatchDate { get; set; }
+        // 参考固定奖金：胜 / 平 / 负（接口 h/d/a，胜负彩为浮动奖，该值仅作参考，可为空）。
+        public string HadWin { get; set; }
+        public string HadDraw { get; set; }
+        public string HadLose { get; set; }
+
+        // 用户在本场选中的结果集合（"h"/"d"/"a"），复式时可多选。
+        public List<string> SelectedHad { get; set; } = new List<string>();
+
+        // 主队实际比分；null 表示尚未录入。
+        public int? HomeScore { get; set; }
+        // 客队实际比分；null 表示尚未录入。
+        public int? AwayScore { get; set; }
+
+        // 实际赛果："h"=主胜、"d"=平、"a"=主负；未出赛果为空。
+        // 优先取接口开奖 result，其次按录入比分推算。
+        public string ActualResult { get; set; }
+
+        // 按录入比分得到赛果；未录入比分返回 null。
+        public string ResultFromScore()
+        {
+            if (HomeScore == null || AwayScore == null) return null;
+            return HomeScore > AwayScore ? "h" : (HomeScore == AwayScore ? "d" : "a");
+        }
+
+        // 本场是否已猜中（用户选择包含实际赛果）。
+        public bool IsHit()
+        {
+            string r = !string.IsNullOrEmpty(ActualResult) ? ActualResult : ResultFromScore();
+            return r != null && SelectedHad != null && SelectedHad.Contains(r);
+        }
+    }
+
+    // 任选9场一个期次的元数据与 14 场比赛。
+    /// <summary>
+    /// 任选9场期次：期号、开售/停售时间与 14 场比赛列表。
+    /// </summary>
+    public class Rx9Term
+    {
+        // 期号（如 "26181"）。
+        public string TermNum { get; set; }
+        // 开售时间字符串（原样保留接口格式）。
+        public string SaleBeginTime { get; set; }
+        // 停售（截止投注）时间字符串。
+        public string SaleEndTime { get; set; }
+        // 该期 14 场比赛。
+        public List<Rx9MatchModel> Matches { get; set; } = new List<Rx9MatchModel>();
     }
 
     // AI 提示词模板配置（全局仅存一条）。

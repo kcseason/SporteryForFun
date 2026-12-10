@@ -45,7 +45,7 @@ namespace SporteryForFun
                 }
             }
 
-            Bitmap bmp = new Bitmap(20, 20);
+            Bitmap bmp = new(20, 20);
             using (Graphics g = Graphics.FromImage(bmp))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;

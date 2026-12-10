@@ -1,8 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
-using System.Linq;
 using System.Text.Json;
-using System.Threading;
 
 namespace SporteryForFun
 {
@@ -102,13 +100,13 @@ namespace SporteryForFun
         }
 
         // 安全读取字符串属性：非字符串或缺失返回 null。
-        private static string GetStr(JsonElement element, string propName) => element.TryGetProperty(propName, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        private static string? GetStr(JsonElement element, string propName) => element.TryGetProperty(propName, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         // 安全读取数值属性并转为字符串：非数值或缺失返回 null。
-        private static string GetNumber(JsonElement element, string propName) => element.TryGetProperty(propName, out var v) && v.ValueKind == JsonValueKind.Number ? v.ToString() : null;
+        private static string? GetNumber(JsonElement element, string propName) => element.TryGetProperty(propName, out var v) && v.ValueKind == JsonValueKind.Number ? v.ToString() : null;
 
         // 【新增】安全读取“字符串或数值”属性：字符串原样返回、数值转文本，缺失或其它类型返回 null。
         // 用于第三方比分接口：既能兼容字段缺失（不抛 KeyNotFoundException），也能容忍比分是数字或字符串两种形态。
-        private static string GetStrOrNumber(JsonElement element, string propName)
+        private static string? GetStrOrNumber(JsonElement element, string propName)
         {
             if (!element.TryGetProperty(propName, out var v)) return null;
             return v.ValueKind switch
@@ -167,10 +165,14 @@ namespace SporteryForFun
             bool IsManUtd(string s) => s.Equals("曼彻斯特联", StringComparison.OrdinalIgnoreCase) || s.Equals("曼联", StringComparison.OrdinalIgnoreCase);
             bool IsAerweika(string s) => s.Equals("阿尔维卡", StringComparison.OrdinalIgnoreCase) || s.Equals("艾华卡", StringComparison.OrdinalIgnoreCase);
             bool IsMoleilunsi(string s) => s.Equals("摩雷伦斯", StringComparison.OrdinalIgnoreCase) || s.Equals("莫雷拉人", StringComparison.OrdinalIgnoreCase);
-            if ((IsLeipzig(cleanLocal) && IsLeipzig(cleanThird)) || 
+            bool IsPutaoyatiyu(string s) => s.Equals("葡萄牙体育", StringComparison.OrdinalIgnoreCase) || s.Equals("里斯本竞技", StringComparison.OrdinalIgnoreCase);
+            bool IsNananpudun(string s) => s.Equals("南安普顿", StringComparison.OrdinalIgnoreCase) || s.Equals("南安普敦", StringComparison.OrdinalIgnoreCase);
+            if ((IsLeipzig(cleanLocal) && IsLeipzig(cleanThird)) ||
                 (IsManUtd(cleanLocal) && IsManUtd(cleanThird)) ||
                (IsAerweika(cleanLocal) && IsAerweika(cleanThird)) ||
-               (IsMoleilunsi(cleanLocal) && IsMoleilunsi(cleanThird)))
+               (IsMoleilunsi(cleanLocal) && IsMoleilunsi(cleanThird)) ||
+               (IsPutaoyatiyu(cleanLocal) && IsPutaoyatiyu(cleanThird)) ||
+              (IsNananpudun(cleanLocal) && IsNananpudun(cleanThird)))
                 return true;
 
             return cleanLocal.Contains(cleanThird) || cleanThird.Contains(cleanLocal);
@@ -325,7 +327,7 @@ namespace SporteryForFun
         /// <summary>
         /// 【新增】纯粹从 API 拉取积分榜数据的逻辑（不包含任何 UI 操作）
         /// </summary>
-        public static async Task<List<QiuXiaoCeTeamStanding>> FetchStandingsDataFromApiAsync(string leagueName)
+        public static async Task<List<QiuXiaoCeTeamStanding>?> FetchStandingsDataFromApiAsync(string leagueName)
         {
             try
             {

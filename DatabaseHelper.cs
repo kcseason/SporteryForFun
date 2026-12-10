@@ -94,6 +94,34 @@ public sealed class DatabaseHelper<T> : IDisposable where T : BasicModel, new()
 
         string sql = $"CREATE TABLE IF NOT EXISTS \"{_tableName}\" ({string.Join(", ", defs)});";
         ExecuteNonQuery(sql);
+
+        // 【新增】兼容旧库：表早已存在时，模型后来新增的属性不会自动成为列，
+        // 这里比对 PRAGMA table_info，把缺失的列用 ALTER TABLE 补齐（SQLite 加列对新增可空属性安全）。
+        EnsureColumns();
+    }
+
+    // 旧库自动补列：模型存在、而表中不存在的属性列，逐个 ALTER TABLE ADD COLUMN。
+    /// <summary>为已存在的旧表补齐模型新增列（仅加列，不删列、不改类型）。</summary>
+    private void EnsureColumns()
+    {
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var cmd = _connection.CreateCommand())
+        {
+            cmd.CommandText = $"PRAGMA table_info(\"{_tableName}\");";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                // table_info 第 2 列为列名
+                existing.Add(reader.GetString(1));
+            }
+        }
+
+        foreach (var p in _columns)
+        {
+            if (existing.Contains(p.Name)) continue;
+            string alter = $"ALTER TABLE \"{_tableName}\" ADD COLUMN \"{p.Name}\" {GetSqliteType(p.PropertyType)};";
+            ExecuteNonQuery(alter);
+        }
     }
 
     #endregion

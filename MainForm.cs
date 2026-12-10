@@ -166,6 +166,10 @@ namespace SporteryForFun
         // 各 AI 平台上次访问的 URL，切回时恢复。
         private Dictionary<AIPlatform, string> _platformLastUrls = new Dictionary<AIPlatform, string>();
 
+        // ------ 任选9场 ------
+        // 任选9场选号面板（右侧内容区，与 webView/infoPanel/recordDetailPanel 互斥显示）。
+        private Rx9PickPanel _rx9PickPanel;
+
         // ------ 常量与静态资源 ------
         // 竞彩官方赛程接口地址。
         private const string BaseUrl = "https://webapi.sporttery.cn/gateway/uniform/football/getMatchCalculatorV1.qry";
@@ -203,6 +207,7 @@ namespace SporteryForFun
             // --- 顶部工具栏 ---
             toolStrip = new ToolStrip { Dock = DockStyle.Top };
             ToolStripButton btnMatches = new ToolStripButton("竞彩场次");
+            ToolStripButton btnRx9 = new ToolStripButton("任选9场");
             ToolStripButton btnStats = new ToolStripButton("预测统计");
             ToolStripButton btnHistory = new ToolStripButton("选号记录");
             ToolStripButton btnAITemplate = new ToolStripButton("AI模板");
@@ -211,9 +216,19 @@ namespace SporteryForFun
             btnMatches.Click += async (s, e) =>
             {
                 if (recordsListPanel != null) recordsListPanel.Visible = false;
+                if (_rx9PickPanel != null) _rx9PickPanel.Visible = false;
                 if (_leftLayout != null) { _leftLayout.Visible = true; _leftLayout.BringToFront(); }
                 SwitchRightPanel(webView);
                 await FetchMatchesAsync();
+            };
+            // 【新增】任选9场：左侧切换到任选9场选号界面，右侧保持显示选号记录明细。
+            btnRx9.Click += async (s, e) =>
+            {
+                if (_leftLayout != null) _leftLayout.Visible = false;
+                if (recordsListPanel != null) recordsListPanel.Visible = false;
+                if (_rx9PickPanel != null) { _rx9PickPanel.Visible = true; _rx9PickPanel.BringToFront(); }
+                SwitchRightPanel(recordDetailPanel);
+                await _rx9PickPanel.EnsureLoadedAsync();
             };
             btnStats.Click += (s, e) => MessageBox.Show("跳转到预测统计");
             btnHistory.Click += (s, e) => ShowRecordsList();
@@ -221,6 +236,8 @@ namespace SporteryForFun
             btnCalculator.Click += (s, e) => OpenCalculator();
 
             toolStrip.Items.Add(btnMatches);
+            toolStrip.Items.Add(new ToolStripSeparator());
+            toolStrip.Items.Add(btnRx9);
             toolStrip.Items.Add(new ToolStripSeparator());
             toolStrip.Items.Add(btnStats);
             toolStrip.Items.Add(new ToolStripSeparator());
@@ -288,6 +305,12 @@ namespace SporteryForFun
 
             InitializeRecordDetailPanel();
             contentPanel.Controls.Add(recordDetailPanel);
+
+            // 【新增】任选9场选号面板：放在左侧，与“竞彩场次选号区”“选号记录列表”三者互斥，初始隐藏。
+            // 右侧固定用于显示选号记录明细，与现有“选号记录”页面保持一致的左右分工。
+            _rx9PickPanel = new Rx9PickPanel { Dock = DockStyle.Fill, Visible = false };
+            _rx9PickPanel.OnConfirm += OnRx9Confirm;
+            splitContainer.Panel1.Controls.Add(_rx9PickPanel);
 
             _rightContainer.Controls.Add(contentPanel, 0, 1);
             splitContainer.Panel2.Controls.Add(_rightContainer);
@@ -439,16 +462,16 @@ namespace SporteryForFun
             dgvStandings.Columns.Add("goals_diff", "净胜球");
             dgvStandings.Columns.Add("points", "积分");
 
-            dgvStandings?.Columns["rank"]?.FillWeight = 8;
-            dgvStandings?.Columns["team_name"]?.FillWeight = 30;
-            dgvStandings?.Columns["matches_played"]?.FillWeight = 8;
-            dgvStandings?.Columns["wins"]?.FillWeight = 8;
-            dgvStandings?.Columns["draws"]?.FillWeight = 8;
-            dgvStandings?.Columns["losses"]?.FillWeight = 8;
-            dgvStandings?.Columns["goals_for"]?.FillWeight = 10;
-            dgvStandings?.Columns["goals_against"]?.FillWeight = 10;
-            dgvStandings?.Columns["goals_diff"]?.FillWeight = 10;
-            dgvStandings?.Columns["points"]?.FillWeight = 10;
+            if (dgvStandings?.Columns["rank"] is DataGridViewColumn colRank) colRank.FillWeight = 8;
+            if (dgvStandings?.Columns["team_name"] is DataGridViewColumn colTeamName) colTeamName.FillWeight = 30;
+            if (dgvStandings?.Columns["matches_played"] is DataGridViewColumn colPlayed) colPlayed.FillWeight = 8;
+            if (dgvStandings?.Columns["wins"] is DataGridViewColumn colWins) colWins.FillWeight = 8;
+            if (dgvStandings?.Columns["draws"] is DataGridViewColumn colDraws) colDraws.FillWeight = 8;
+            if (dgvStandings?.Columns["losses"] is DataGridViewColumn colLosses) colLosses.FillWeight = 8;
+            if (dgvStandings?.Columns["goals_for"] is DataGridViewColumn colGf) colGf.FillWeight = 10;
+            if (dgvStandings?.Columns["goals_against"] is DataGridViewColumn colGa) colGa.FillWeight = 10;
+            if (dgvStandings?.Columns["goals_diff"] is DataGridViewColumn colGd) colGd.FillWeight = 10;
+            if (dgvStandings?.Columns["points"] is DataGridViewColumn colPts) colPts.FillWeight = 10;
 
             foreach (DataGridViewColumn col in dgvStandings.Columns)
             {
@@ -840,6 +863,87 @@ namespace SporteryForFun
             catch (Exception ex) { MessageBox.Show($"保存失败: {ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         }
 
+        // 【新增】任选9场“确定”回调：保存一条 GameType=rx9 的选号记录。
+        // 为最大程度复用现有“选号记录/明细/开奖”链路，把 Rx9MatchModel 映射为通用 MatchModel：
+        // 仅使用 HAD（胜平负）三项，让球项留空（明细里让球行显示 “-”）。
+        private void OnRx9Confirm(string termNum, List<Rx9MatchModel> picked, int multiplier, int betCount, decimal amount)
+        {
+            try
+            {
+                if (picked == null || picked.Count < Rx9Calculator.MinMatches)
+                {
+                    MessageBox.Show($"任选9场至少选择 {Rx9Calculator.MinMatches} 场比赛。", "提示");
+                    return;
+                }
+
+                // 任选9场为浮动奖（一等奖均分当期奖池），赛前无法用固定赔率推出“理论最高奖”，
+                // 因此不估算、不写入虚构金额，MaxBonus 统一留 0，明细页提示以开奖公告为准。
+                var matchModels = new List<MatchModel>();
+                foreach (var m in picked)
+                {
+                    var mm = new MatchModel
+                    {
+                        // 任选9场没有竞彩的周编号，用 “9 + 两位序号”（如 901）便于排序且与竞彩场次区分。
+                        MatchNum = (900 + m.MatchNum).ToString(),
+                        MatchId = $"RX9-{termNum}-{m.MatchNum:00}",
+                        LeagueAbbName = m.LeagueAbbName,
+                        LeagueAllName = m.LeagueAbbName,
+                        BackColor = "0E8A4D",
+                        HomeTeamName = m.HomeTeamName,
+                        AwayTeamName = m.AwayTeamName,
+                        HomeTeamAbbName = string.IsNullOrEmpty(m.HomeTeamAbbName) ? m.HomeTeamName : m.HomeTeamAbbName,
+                        AwayTeamAbbName = string.IsNullOrEmpty(m.AwayTeamAbbName) ? m.AwayTeamName : m.AwayTeamAbbName,
+                        MatchDate = m.MatchDate,
+                        MatchTime = "",
+                        // 让球玩法不参与，固定为 “-”，HHAD 三项赔率留空。
+                        GoalLine = "-",
+                        HadWin = m.HadWin,
+                        HadDraw = m.HadDraw,
+                        HadLose = m.HadLose,
+                        SelectedHad = new List<string>(m.SelectedHad ?? new List<string>()),
+                        SelectedHhad = new List<string>(),
+                        HadIsSingle = false,
+                        HhadIsSingle = false
+                    };
+                    matchModels.Add(mm);
+
+                }
+
+                var history = new HistoryModel
+                {
+                    matchModels = matchModels,
+                    CurrentPassType = "任选9场",
+                    CurrentMultiplier = multiplier,
+                    CostMoney = amount,
+                    // 浮动奖，赛前无法确定单注奖金；不写入估算金额，避免误导。
+                    MaxBonus = 0m,
+                    FinalBonus = 0m,
+                    ActualBonus = 0m,
+                    IsFinal = false,
+                    SavedTime = DateTime.Now,
+                    GameType = "rx9",
+                    TermNum = termNum
+                };
+
+                long newId = ModelDbHelper<HistoryModel>.Add(history);
+                history.Id = newId;
+
+                using (var db = new DatabaseHelper<HistoryModel>(DbPath))
+                {
+                    var saved = db.GetById(newId);
+                    if (saved != null) { _currentDetailRecord = saved; ShowRecordDetail(saved); }
+                    else { _currentDetailRecord = history; ShowRecordDetail(history); }
+                }
+
+                // 保存成功后清空当前选号，方便继续投注下一张。
+                _rx9PickPanel.ResetAfterSaved();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"保存失败: {ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
         // “只看已选”勾选变化：切换场次列表的显示范围。
         private void ChkOnlySelected_CheckedChanged(object? sender, EventArgs? e)
         {
@@ -976,6 +1080,7 @@ namespace SporteryForFun
         private void ShowRecordsList(bool triggerImmediateFetch = true)
         {
             if (_leftLayout != null) _leftLayout.Visible = false;
+            if (_rx9PickPanel != null) _rx9PickPanel.Visible = false;
             if (recordsListPanel == null) return;
             recordsListPanel.Visible = true;
             recordsListPanel.BringToFront();
@@ -1079,7 +1184,7 @@ namespace SporteryForFun
             // 【修复】进行中不再只看比分是否齐全，而以“是否所有场次都已完赛”为准，
             // 避免比赛进行中已返回实时比分时被错误归类为已中奖/未中奖。
             if (!IsRecordFinished(record)) return filter == "进行中";
-            return (record.FinalBonus > 0) ? (filter == "已中奖") : (filter == "未中奖");
+            return IsRecordWon(record) ? (filter == "已中奖") : (filter == "未中奖");
         }
 
         // 就地刷新被更新记录的那一行并重算统计栏（不整表重建）；仅当记录状态变化脱离筛选时才退回整表重建。
@@ -1152,8 +1257,9 @@ namespace SporteryForFun
             int totalCount = finalRecords.Count;
             decimal totalCost = finalRecords.Sum(r => r.CostMoney);
 
-            int winCount = finalRecords.Count(r => r.FinalBonus > 0);
-            decimal totalBonus = finalRecords.Sum(r => r.FinalBonus);
+            // 中奖判定统一走 IsRecordWon：任选9场按全中判定，其浮动奖金额暂不计入奖金合计。
+            int winCount = finalRecords.Count(IsRecordWon);
+            decimal totalBonus = finalRecords.Where(r => !r.IsRx9).Sum(r => r.FinalBonus);
 
             decimal totalProfit = totalBonus - totalCost;
             double winRate = totalCount > 0 ? (double)winCount / totalCount * 100 : 0;
@@ -1208,8 +1314,10 @@ namespace SporteryForFun
             }
             else
             {
-                lblStatus.Text = record.FinalBonus > 0 ? "已中奖" : "未中奖";
-                lblStatus.ForeColor = record.FinalBonus > 0 ? Color.Red : Color.Gray;
+                // 【修改】中奖判定统一走 IsRecordWon：任选9场按“所选场次是否全中”判定，与浮动奖金额无关。
+                bool won = IsRecordWon(record);
+                lblStatus.Text = won ? "已中奖" : "未中奖";
+                lblStatus.ForeColor = won ? Color.Red : Color.Gray;
             }
 
             Label lblCost = new Label { Text = $"花费 {record.CostMoney:F2} 元", Location = new Point(440, 10), AutoSize = true, Font = UiFonts.Get("微软雅黑", 11F), ForeColor = Color.Black };
@@ -1242,7 +1350,26 @@ namespace SporteryForFun
             // 如果已完赛出结果，处理下方的奖金和盈利显示（进行中即便有实时比分也不显示）
             if (finished)
             {
-                if (record.FinalBonus > 0)
+                if (record.IsRx9)
+                {
+                    // 任选9场浮动奖金额以官方公告为准，列表不展示估算金额，只展示命中场次与中奖注数。
+                    int hitCount = CountRx9HitMatches(record);
+                    int rx9WinBets = Rx9Calculator.HitCountToWinningBets(hitCount);
+                    int rx9SelectedCount = record.matchModels?.Count ?? 0;
+                    Label lblRx9 = new Label
+                    {
+                        Text = rx9WinBets > 0
+                            ? $"命中{hitCount}/{rx9SelectedCount}场 · 中{rx9WinBets}注(待派奖)"
+                            : $"命中{hitCount}/{rx9SelectedCount}场",
+                        Location = new Point(260, 38),
+                        AutoSize = true,
+                        Font = UiFonts.Get("微软雅黑", 11F),
+                        ForeColor = rx9WinBets > 0 ? Color.Red : Color.Gray
+                    };
+                    row.Controls.Add(lblRx9);
+                    lblRx9.Click += (s, e) => SelectRecordRow(row, record);
+                }
+                else if (record.FinalBonus > 0)
                 {
                     Label lblBonus = new Label
                     {
@@ -1254,19 +1381,19 @@ namespace SporteryForFun
                     };
                     row.Controls.Add(lblBonus);
                     lblBonus.Click += (s, e) => SelectRecordRow(row, record);
-                }
 
-                decimal profit = record.FinalBonus - record.CostMoney;
-                Label lblProfit = new Label
-                {
-                    Text = $"盈利 {profit:F2} 元",
-                    Location = new Point(440, 38),
-                    AutoSize = true,
-                    Font = UiFonts.Get("微软雅黑", 11F),
-                    ForeColor = profit >= 0 ? Color.Green : Color.Red
-                };
-                row.Controls.Add(lblProfit);
-                lblProfit.Click += (s, e) => SelectRecordRow(row, record);
+                    decimal profit = record.FinalBonus - record.CostMoney;
+                    Label lblProfit = new Label
+                    {
+                        Text = $"盈利 {profit:F2} 元",
+                        Location = new Point(440, 38),
+                        AutoSize = true,
+                        Font = UiFonts.Get("微软雅黑", 11F),
+                        ForeColor = profit >= 0 ? Color.Green : Color.Red
+                    };
+                    row.Controls.Add(lblProfit);
+                    lblProfit.Click += (s, e) => SelectRecordRow(row, record);
+                }
             }
 
             EventHandler onClick = (s, e) => SelectRecordRow(row, record);
@@ -1648,6 +1775,51 @@ namespace SporteryForFun
             // 尚未开始或没有比分的场次按“竞猜失败”参与计算（见 BetCalculator.CalculateLivePrize）。
             bool canSettle = IsRecordFinished(record);
 
+            // 【新增】任选9场分支：只设一个浮动奖级（一等奖均分当期奖池），单注奖金赛前无法确定，
+            // 因此不展示任何估算金额，改为展示命中场次数与中奖注数。
+            if (record.IsRx9)
+            {
+                int rx9Selected = record.matchModels?.Count ?? 0;
+                int rx9Hit = CountRx9HitMatches(record);
+                int rx9WinBets = Rx9Calculator.HitCountToWinningBets(rx9Hit);
+
+                recordDetailSummaryPanel.Controls.Add(MakePanel(15, "花费金额", $"{record.CostMoney:F2} 元", Color.Red, 140));
+                recordDetailSummaryPanel.Controls.Add(MakePanel(165, "单注奖金", "浮动奖(开奖后公布)", Color.DimGray, 215));
+
+                string rx9Status;
+                Color rx9Color;
+                if (forceStatusText != null && forceStatusColor != null)
+                {
+                    rx9Status = forceStatusText;
+                    rx9Color = forceStatusColor.Value;
+                }
+                else if (!canSettle)
+                {
+                    rx9Status = "进行中";
+                    rx9Color = Color.DarkOrange;
+                }
+                else
+                {
+                    // 命中 ≥9 场即中奖，中奖注数 = C(命中场次, 9)：选 10 场错 1 场仍可中 1 注。
+                    rx9Status = rx9WinBets > 0
+                        ? $"中奖 {rx9WinBets} 注(以公告为准)"
+                        : $"未中奖(命中{rx9Hit}/{rx9Selected}场)";
+                    rx9Color = rx9WinBets > 0 ? Color.Red : Color.Gray;
+                }
+
+                recordDetailSummaryPanel.Controls.Add(MakePanel(390, "中奖情况", rx9Status, rx9Color, 180));
+
+                int rx9Count = record.matchModels?.Count ?? 0;
+                recordDetailSummaryPanel.Controls.Add(MakePanel(580, "玩法/期号", $"任选9场 第{record.TermNum}期 ×{record.CurrentMultiplier} (共{rx9Count}场)", Color.Black, 250));
+
+                chkRecordIsFinal = CreateRecordIsFinalCheckbox(record, 845);
+                recordDetailSummaryPanel.Controls.Add(chkRecordIsFinal);
+                chkRecordIsFinal.BringToFront();
+                recordDetailSummaryPanel.ResumeLayout(false);
+                recordDetailSummaryPanel.PerformLayout();
+                return;
+            }
+
             string maxBonusText = $"{record.MaxBonus:F2} 元";
             if (!canSettle)
             {
@@ -1698,29 +1870,36 @@ namespace SporteryForFun
             int matchCount = record.matchModels?.Count ?? 0;
             recordDetailSummaryPanel.Controls.Add(MakePanel(560, "过关方式", $"{record.CurrentPassType} × {record.CurrentMultiplier} (共{matchCount}场)", Color.Black, 225));
 
-            chkRecordIsFinal = new CheckBox
-            {
-                Text = "正式",
-                AutoSize = true,
-                Location = new Point(800, 25),
-                Font = titleFont,
-                Checked = record.IsFinal == true,
-                Enabled = _isEditingRecord,
-                Cursor = _isEditingRecord ? Cursors.Hand : Cursors.Default,
-                BackColor = Color.Transparent
-            };
-            chkRecordIsFinal.CheckedChanged += (s, e) =>
-            {
-                if (_isEditingRecord && _currentDetailRecord == record)
-                {
-                    record.IsFinal = chkRecordIsFinal.Checked;
-                }
-            };
+            chkRecordIsFinal = CreateRecordIsFinalCheckbox(record, 800);
             recordDetailSummaryPanel.Controls.Add(chkRecordIsFinal);
             chkRecordIsFinal.BringToFront();
 
             recordDetailSummaryPanel.ResumeLayout(false);
             recordDetailSummaryPanel.PerformLayout();
+        }
+
+        // 【新增】构建“正式”复选框（任选9场与竞彩明细共用），仅编辑态可勾选。
+        private CheckBox CreateRecordIsFinalCheckbox(HistoryModel record, int x)
+        {
+            var cb = new CheckBox
+            {
+                Text = "正式",
+                AutoSize = true,
+                Location = new Point(x, 25),
+                Font = UiFonts.Get("微软雅黑", 9F),
+                Checked = record.IsFinal == true,
+                Enabled = _isEditingRecord,
+                Cursor = _isEditingRecord ? Cursors.Hand : Cursors.Default,
+                BackColor = Color.Transparent
+            };
+            cb.CheckedChanged += (s, e) =>
+            {
+                if (_isEditingRecord && _currentDetailRecord == record)
+                {
+                    record.IsFinal = cb.Checked;
+                }
+            };
+            return cb;
         }
 
         // 启动后台自动取分定时器（按需创建，间隔 1 分钟）。
@@ -1747,6 +1926,14 @@ namespace SporteryForFun
         }
 
         // 判断当前是否满足后台自动取分条件（记录页可见 + 明细显示 + 记录进行中 + 非编辑态）。
+        // 左侧是否停留在“选号记录”或“任选9场”页面：这两种页面右侧都会显示选号记录明细。
+        private bool IsRecordsOrRx9PageVisible()
+        {
+            if (recordsListPanel != null && recordsListPanel.Visible) return true;
+            if (_rx9PickPanel != null && _rx9PickPanel.Visible) return true;
+            return false;
+        }
+
         /// <summary>
         /// 判断当前是否具备“后台自动获取比分”的条件：
         /// 左侧停留在“选号记录”页面 + 右侧明细界面正在显示 + 当前记录处于“进行中” + 未处于修改模式。
@@ -1755,7 +1942,7 @@ namespace SporteryForFun
         {
             if (_isEditingRecord) return false;                                          // 修改模式下不自动获取
             if (_currentDetailRecord == null) return false;                              // 当前没有选中的记录
-            if (recordsListPanel == null || !recordsListPanel.Visible) return false;     // 左侧已切离“选号记录”页面
+            if (!IsRecordsOrRx9PageVisible()) return false;                              // 左侧已切离“选号记录/任选9场”页面
             if (recordDetailPanel == null || !recordDetailPanel.Visible) return false;   // 右侧明细界面未显示
             if (!IsRecordInProgress(_currentDetailRecord)) return false;                 // 只处理“进行中”的记录
             return true;
@@ -1848,6 +2035,33 @@ namespace SporteryForFun
             return record.matchModels.All(IsMatchFinished);
         }
 
+        // 【新增】统一的“是否中奖”判定：
+        // 竞彩按结算奖金 FinalBonus>0；任选9场为浮动奖、金额以官方公告为准，
+        // 这里按“命中场次数 ≥ 9”判定（选超过 9 场时允许错 1 场以上仍中奖，即官方“N转九”口径），
+        // 不依赖 FinalBonus 金额。
+        private static bool IsRecordWon(HistoryModel record)
+        {
+            if (!IsRecordFinished(record)) return false;
+            if (record.IsRx9)
+            {
+                return CountRx9HitMatches(record) >= Rx9Calculator.MinMatches;
+            }
+            return record.FinalBonus > 0;
+        }
+
+        // 【新增】统计任选9场记录的命中场次数：某场所选结果包含实际赛果即算该场猜中（每场至多命中 1 个选法）。
+        private static int CountRx9HitMatches(HistoryModel record)
+        {
+            if (record?.matchModels == null) return 0;
+            return record.matchModels.Count(m =>
+            {
+                string r = m.HomeScore == null || m.AwayScore == null
+                    ? null
+                    : (m.HomeScore > m.AwayScore ? "h" : (m.HomeScore == m.AwayScore ? "d" : "a"));
+                return r != null && m.SelectedHad != null && m.SelectedHad.Contains(r);
+            });
+        }
+
         // 记录是否“进行中”：至少有一场比赛尚未完赛（未出比分，或有比分但进程不是完场/完赛）。
         /// <summary>
         /// 判断记录是否仍处于“进行中”：与列表/明细的显示规则保持一致。
@@ -1875,7 +2089,7 @@ namespace SporteryForFun
 
             // 左侧必须停留在“选号记录”页面，且右侧明细界面处于显示状态（即该条选号记录正被选中查看）；
             // 一旦切离该页面或明细界面不再显示，后台自动获取比分就失去意义。
-            if (recordsListPanel == null || !recordsListPanel.Visible) return;
+            if (!IsRecordsOrRx9PageVisible()) return;
             if (recordDetailPanel == null || !recordDetailPanel.Visible) return;
 
             // 只有“进行中”的记录才自动获取比分
@@ -1902,7 +2116,26 @@ namespace SporteryForFun
                 // 必须保持 FinalBonus=0、状态为“进行中”，定时器也会在下一分钟继续跟进，直到真正完赛。
                 if (IsRecordFinished(target))
                 {
-                    decimal prize = BetCalculator.CalculateExactPrize(recordDetailCardsFlow.Controls.OfType<MatchCardControl>().ToList(), target.CurrentPassType, target.CurrentMultiplier);
+                    decimal prize;
+                    if (target.IsRx9)
+                    {
+                        // 任选9场为浮动奖，无法用固定赔率精算金额：完赛且全中先按“已中奖”标记，
+                        // 金额留 0，明细页提示“以开奖公告为准”；未中按 0 处理。
+                        bool allHit = target.matchModels.All(m =>
+                        {
+                            string r = m.HomeScore == null || m.AwayScore == null
+                                ? null
+                                : (m.HomeScore > m.AwayScore ? "h" : (m.HomeScore == m.AwayScore ? "d" : "a"));
+                            return r != null && m.SelectedHad != null && m.SelectedHad.Contains(r);
+                        });
+                        // 用 -1 作为“已中奖但金额待官方公布”的内部标记？为避免污染统计，统一仍存 0；
+                        // 中奖与否在明细页按比分实时判定，这里不写虚构金额。
+                        prize = 0m;
+                    }
+                    else
+                    {
+                        prize = BetCalculator.CalculateExactPrize(recordDetailCardsFlow.Controls.OfType<MatchCardControl>().ToList(), target.CurrentPassType, target.CurrentMultiplier);
+                    }
                     target.FinalBonus = prize;
                     target.ActualBonus = prize - target.CostMoney;
                 }
@@ -2206,7 +2439,7 @@ namespace SporteryForFun
                     string tag = cmbTags.SelectedItem.ToString();
                     int start = txtTemplate.SelectionStart;
                     txtTemplate.Text = txtTemplate?.Text?.Insert(start, tag);
-                    txtTemplate?.SelectionStart = start + tag.Length;
+                    if (txtTemplate != null) txtTemplate.SelectionStart = start + tag.Length;
                     txtTemplate?.Focus();
                 };
 
