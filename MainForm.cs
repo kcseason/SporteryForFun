@@ -5,13 +5,9 @@ namespace SporteryForFun
     using System.Collections.Generic;
     using System.Drawing;
     using System.Drawing.Drawing2D;
-    using System.Globalization;
-    using System.IO;
     using System.Linq;
     using System.Net.Http;
-    using System.Text;
     using System.Text.Json;
-    using System.Text.RegularExpressions;
     using System.Threading.Tasks;
     using System.Windows.Forms;
     // 主窗体：负责整体界面布局、控件事件绑定与业务流程编排；算法/数据访问/OCR/AI 脚本均已抽离到独立辅助类。
@@ -121,7 +117,6 @@ namespace SporteryForFun
         private bool _isEditingRecord = false;
         // 计算器窗体单例：已打开时重复点击只前置激活，避免弹出多个实例。
         private CalculatorForm _calculatorForm;
-
         // ------ 右侧明细：后台自动获取比分（仅“进行中”的记录，每 1 分钟一次）------
         // 后台自动获取比分的定时器（1 分钟一次）。
         private System.Windows.Forms.Timer _autoScoreTimer;
@@ -155,6 +150,9 @@ namespace SporteryForFun
         // ------ 核心业务数据 ------
         // 左侧全部比赛卡片集合（选号业务的数据源）。
         private List<MatchCardControl> _allCards = new List<MatchCardControl>();
+        // 【新增】球队别名缓存：键为“足彩球队名”(TeamMatchModel.ZucaiTeamName)，值为该队全部别名（第三方球队1/2）。
+        // 每次点击“选号记录”都会从数据库重新装载（见 ShowRecordsList → RefreshTeamAliasCache），供队名匹配使用。
+        private Dictionary<string, List<string>> _teamAliasCache = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         // 【优化】界面字体统一走 UiFonts 缓存（见 UiFonts.cs），避免刷新时反复 new Font 造成 GDI 句柄与 GC 压力。
         // 当前选定的过关方式。
         private string _currentPassType = "";
@@ -212,6 +210,7 @@ namespace SporteryForFun
             ToolStripButton btnHistory = new ToolStripButton("选号记录");
             ToolStripButton btnAITemplate = new ToolStripButton("AI模板");
             ToolStripButton btnCalculator = new ToolStripButton("计算器");
+            ToolStripButton btnTeamMatch = new ToolStripButton("球队匹配");
 
             btnMatches.Click += async (s, e) =>
             {
@@ -234,6 +233,7 @@ namespace SporteryForFun
             btnHistory.Click += (s, e) => ShowRecordsList();
             btnAITemplate.Click += (s, e) => ShowAITemplateEditor();
             btnCalculator.Click += (s, e) => OpenCalculator();
+            btnTeamMatch.Click += (s, e) => OpenTeamMatch();
 
             toolStrip.Items.Add(btnMatches);
             toolStrip.Items.Add(new ToolStripSeparator());
@@ -246,6 +246,8 @@ namespace SporteryForFun
             toolStrip.Items.Add(btnAITemplate);
             toolStrip.Items.Add(new ToolStripSeparator());
             toolStrip.Items.Add(btnCalculator);
+            toolStrip.Items.Add(new ToolStripSeparator());
+            toolStrip.Items.Add(btnTeamMatch);
             this.Controls.Add(toolStrip);
 
             // --- 左右分割容器 ---
@@ -507,6 +509,61 @@ namespace SporteryForFun
                 _calculatorForm.BringToFront();
                 _calculatorForm.Activate();
             }
+        }
+
+        // 球队名称匹配工具：弹出“球队匹配”窗口，对“联赛 / 足彩球队 / 第三方球队1 / 第三方球队2”
+        // 的对应关系进行增、删、改（可整批保存或取消），数据按 TeamMatchModel 结构写入数据库；
+        // 窗口关闭后立即重载别名缓存，使新增/修改的匹配关系马上生效。
+        private void OpenTeamMatch()
+        {
+            using (var form = new TeamMatchForm())
+            {
+                form.ShowDialog(this);
+            }
+
+            // 编辑窗口关闭后刷新缓存，保证后续“选号记录”与队名匹配使用最新数据。
+            RefreshTeamAliasCache();
+        }
+
+        // 从数据库装载“足彩球队名 → 别名列表”缓存：
+        //   键 = TeamMatchModel.ZucaiTeamName（足彩球队名，忽略大小写）；
+        //   值 = 该行中非空的“第三方球队1 / 第三方球队2”，作为可用于匹配的别名集合。
+        // 仅在点击“选号记录”时调用（见 ShowRecordsList），避免频繁查库。
+        private void RefreshTeamAliasCache()
+        {
+            var map = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                List<TeamMatchModel> rows;
+                using (var db = new DatabaseHelper<TeamMatchModel>(DbPath)) rows = db.GetAll();
+
+                foreach (var row in rows)
+                {
+                    string key = (row.ZucaiTeamName ?? string.Empty).Trim();
+                    if (key.Length == 0) continue; // 没有足彩球队名则无法作为主键，跳过
+
+                    if (!map.TryGetValue(key, out var aliases))
+                    {
+                        aliases = new List<string>();
+                        map[key] = aliases;
+                    }
+
+                    // 收集两个第三方球队名中非空且不重复的项作为别名。
+                    foreach (var alias in new[] { row.ThirdPartyTeamName1, row.ThirdPartyTeamName2 })
+                    {
+                        string a = (alias ?? string.Empty).Trim();
+                        if (a.Length == 0) continue;
+                        if (!aliases.Contains(a, StringComparer.OrdinalIgnoreCase)) aliases.Add(a);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                // 缓存装载失败不影响主流程（选号记录照常显示），仅输出调试信息便于排查。
+                System.Diagnostics.Debug.WriteLine("加载球队别名缓存失败: " + ex.Message);
+            }
+
+            _teamAliasCache = map;
         }
 
         // 初始化左侧“选号记录”面板：筛选工具栏、统计看板与记录列表容器。
@@ -1084,6 +1141,9 @@ namespace SporteryForFun
             if (recordsListPanel == null) return;
             recordsListPanel.Visible = true;
             recordsListPanel.BringToFront();
+
+            // 【新增】“选号记录”每次打开都从数据库重载球队别名缓存，供队名匹配使用。
+            RefreshTeamAliasCache();
 
             // 挂起布局，防止加载数据时闪烁
             recordsListFlow.SuspendLayout();
@@ -2102,7 +2162,7 @@ namespace SporteryForFun
                 var before = target.matchModels.Select(m => (m.HomeScore, m.AwayScore, m.Period)).ToList(); // 【修改】把 Period 一并纳入快照，进程变化时也能刷新显示
 
                 // 自动获取时强制拉取最新数据（不使用本地当日缓存）
-                await MatchDataService.FetchScoresForCurrentRecordAsync(target, useCache: false);
+                await MatchDataService.FetchScoresForCurrentRecordAsync(target, _teamAliasCache, useCache: false);
 
                 // 获取过程中界面状态可能已变化（切换面板、进入修改模式或换了记录），需重新确认
                 if (_isEditingRecord || _currentDetailRecord != target) return;

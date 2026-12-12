@@ -150,30 +150,43 @@ namespace SporteryForFun
         /// <summary>
         /// 队名匹配辅助方法（处理简繁体、后缀差异，如“队”、“FC”）
         /// </summary>
-        public static bool IsTeamMatch(string localName, string thirdName)
+        public static bool IsTeamMatch(string localName, string thirdName, Dictionary<string, List<string>> teamNameList)
         {
             if (string.IsNullOrEmpty(localName) || string.IsNullOrEmpty(thirdName)) return false;
             if (localName == thirdName) return true;
 
             // 去除常见干扰后缀
-            string cleanLocal = localName.Replace("队", "").Replace("FC", "").Replace(" ", "").Replace("日尔曼", "日耳曼");
-            string cleanThird = thirdName.Replace("队", "").Replace("FC", "").Replace(" ", "").Replace("日尔曼", "日耳曼");
+            string cleanLocal = localName.Replace("队", "").Replace("FC", "").Replace(" ", "");
+            string cleanThird = thirdName.Replace("队", "").Replace("FC", "").Replace(" ", "");
 
-            // 【修复】原写法因 && 优先级高于 || 导致中间项恒为假、特例匹配失效且不对称
-            //（甚至会把任意一方是 "RB莱比锡" 的情况都判为命中）。改为“两队名指向同一支球队”的对称判断，并忽略大小写。
-            bool IsLeipzig(string s) => s.Equals("莱比锡红牛", StringComparison.OrdinalIgnoreCase) || s.Equals("RB莱比锡", StringComparison.OrdinalIgnoreCase);
-            bool IsManUtd(string s) => s.Equals("曼彻斯特联", StringComparison.OrdinalIgnoreCase) || s.Equals("曼联", StringComparison.OrdinalIgnoreCase);
-            bool IsAerweika(string s) => s.Equals("阿尔维卡", StringComparison.OrdinalIgnoreCase) || s.Equals("艾华卡", StringComparison.OrdinalIgnoreCase);
-            bool IsMoleilunsi(string s) => s.Equals("摩雷伦斯", StringComparison.OrdinalIgnoreCase) || s.Equals("莫雷拉人", StringComparison.OrdinalIgnoreCase);
-            bool IsPutaoyatiyu(string s) => s.Equals("葡萄牙体育", StringComparison.OrdinalIgnoreCase) || s.Equals("里斯本竞技", StringComparison.OrdinalIgnoreCase);
-            bool IsNananpudun(string s) => s.Equals("南安普顿", StringComparison.OrdinalIgnoreCase) || s.Equals("南安普敦", StringComparison.OrdinalIgnoreCase);
-            if ((IsLeipzig(cleanLocal) && IsLeipzig(cleanThird)) ||
-                (IsManUtd(cleanLocal) && IsManUtd(cleanThird)) ||
-               (IsAerweika(cleanLocal) && IsAerweika(cleanThird)) ||
-               (IsMoleilunsi(cleanLocal) && IsMoleilunsi(cleanThird)) ||
-               (IsPutaoyatiyu(cleanLocal) && IsPutaoyatiyu(cleanThird)) ||
-              (IsNananpudun(cleanLocal) && IsNananpudun(cleanThird)))
+            if (teamNameList[localName].FirstOrDefault(x => x.Equals(thirdName)) != null)
                 return true;
+
+            //// 【修复】原写法因 && 优先级高于 || 导致中间项恒为假、特例匹配失效且不对称
+            ////（甚至会把任意一方是 "RB莱比锡" 的情况都判为命中）。改为“两队名指向同一支球队”的对称判断，并忽略大小写。
+            //bool IsLeipzig(string s) => s.Equals("莱比锡红牛", StringComparison.OrdinalIgnoreCase) || s.Equals("RB莱比锡", StringComparison.OrdinalIgnoreCase);
+            //bool IsManUtd(string s) => s.Equals("曼彻斯特联", StringComparison.OrdinalIgnoreCase) || s.Equals("曼联", StringComparison.OrdinalIgnoreCase);
+            //bool IsAerweika(string s) => s.Equals("阿尔维卡", StringComparison.OrdinalIgnoreCase) || s.Equals("艾华卡", StringComparison.OrdinalIgnoreCase);
+            //bool IsMoleilunsi(string s) => s.Equals("摩雷伦斯", StringComparison.OrdinalIgnoreCase) || s.Equals("莫雷拉人", StringComparison.OrdinalIgnoreCase);
+            //bool IsPutaoyatiyu(string s) => s.Equals("葡萄牙体育", StringComparison.OrdinalIgnoreCase) || s.Equals("里斯本竞技", StringComparison.OrdinalIgnoreCase);
+            //bool IsNananpudun(string s) => s.Equals("南安普顿", StringComparison.OrdinalIgnoreCase) || s.Equals("南安普敦", StringComparison.OrdinalIgnoreCase);
+            //bool IsQiaozhiluoniya(string s) => s.Equals("乔治罗尼亚", StringComparison.OrdinalIgnoreCase) || s.Equals("比亚韦斯托克", StringComparison.OrdinalIgnoreCase);
+            //bool IsShengjilianhe(string s) => s.Equals("圣吉尔联合", StringComparison.OrdinalIgnoreCase) || s.Equals("圣吉罗斯", StringComparison.OrdinalIgnoreCase);
+            //bool IsDuliansi(string s) => s.Equals("托林斯", StringComparison.OrdinalIgnoreCase) || s.Equals("杜连斯", StringComparison.OrdinalIgnoreCase);
+            //bool IsQingshuigudong(string s) => s.Equals("清水鼓动", StringComparison.OrdinalIgnoreCase) || s.Equals("清水心跳", StringComparison.OrdinalIgnoreCase);
+            //bool IsShenhushengli(string s) => s.Equals("神户胜利", StringComparison.OrdinalIgnoreCase) || s.Equals("神户胜利船", StringComparison.OrdinalIgnoreCase);
+            //if ((IsLeipzig(cleanLocal) && IsLeipzig(cleanThird)) ||
+            //    (IsManUtd(cleanLocal) && IsManUtd(cleanThird)) ||
+            //   (IsAerweika(cleanLocal) && IsAerweika(cleanThird)) ||
+            //   (IsMoleilunsi(cleanLocal) && IsMoleilunsi(cleanThird)) ||
+            //   (IsPutaoyatiyu(cleanLocal) && IsPutaoyatiyu(cleanThird)) ||
+            //   (IsNananpudun(cleanLocal) && IsNananpudun(cleanThird)) ||
+            //   (IsQiaozhiluoniya(cleanLocal) && IsQiaozhiluoniya(cleanThird)) ||
+            //   (IsDuliansi(cleanLocal) && IsDuliansi(cleanThird)) ||
+            //   (IsQingshuigudong(cleanLocal) && IsQingshuigudong(cleanThird)) ||
+            //   (IsShenhushengli(cleanLocal) && IsShenhushengli(cleanThird)) ||
+            //   (IsShengjilianhe(cleanLocal) && IsShengjilianhe(cleanThird)))
+            //    return true;
 
             return cleanLocal.Contains(cleanThird) || cleanThird.Contains(cleanLocal);
         }
@@ -183,7 +196,7 @@ namespace SporteryForFun
         /// 尝试获取比赛实时/完赛比分并填入。
         /// </summary>
         /// <param name="useCache">是否允许使用本地缓存的当日赛程数据；后台定时刷新时必须传 false 才能取到最新比分。</param>
-        public static async Task FetchScoresForCurrentRecordAsync(HistoryModel record, bool useCache = true)
+        public static async Task FetchScoresForCurrentRecordAsync(HistoryModel record, Dictionary<string, List<string>> teamNameList, bool useCache = true)
         {
             if (record?.matchModels == null || record.matchModels.Count == 0) return;
 
@@ -252,7 +265,7 @@ namespace SporteryForFun
                             string localHome = m.HomeTeamName?.Trim() ?? "";
                             string localAway = m.AwayTeamName?.Trim() ?? "";
 
-                            return IsTeamMatch(localHome, thirdHome) && IsTeamMatch(localAway, thirdVisit);
+                            return IsTeamMatch(localHome, thirdHome, teamNameList) && IsTeamMatch(localAway, thirdVisit, teamNameList);
                         });
 
                         if (matchedModel != null)

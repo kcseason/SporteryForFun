@@ -270,4 +270,16 @@ namespace SporteryForFun
         /// </summary>
         public string TemplateText { get; set; } = "";
     }
+
+    public class TeamMatchModel : BasicModel
+    {
+        // 联赛名称（如“英超”）。
+        public string LeagueName { get; set; }
+        // 足彩球队名称（如“曼联”）。
+        public string ZucaiTeamName { get; set; }
+        // 第三方球队名称（如“曼联队”）。
+        public string ThirdPartyTeamName1 { get; set; }
+        // 第三方球队名称（如“曼彻斯特城联队”）。
+        public string ThirdPartyTeamName2 { get; set; }
+    }
 }

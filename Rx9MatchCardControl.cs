@@ -197,7 +197,7 @@ namespace SporteryForFun
                 // 这里只能“借用”，绝对不能用 using/Dispose 释放它，否则本次绘制结束后，
                 // 后续任何一次重绘（点击 Invalidate、刷新）再把已释放的字体交给 DrawString，
                 // GDI+ 就会抛出 ArgumentException：“Parameter is not valid.”。
-                Font fTitle = UiFonts.Get("微软雅黑", 11F);
+                Font fTitle = UiFonts.Get("微软雅黑", 13F, FontStyle.Bold);
                 Font fDigit = UiFonts.Get("微软雅黑", 17F, FontStyle.Bold);
                 // StringFormat 是每次绘制自建的独立对象，用 using 正常释放，避免 GDI 句柄泄漏。
                 Color digitColor = panel.BackColor == SelectedColor ? Color.White : Color.FromArgb(70, 70, 70);
