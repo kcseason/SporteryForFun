@@ -52,7 +52,8 @@ namespace SporteryForFun
         private void BuildUi()
         {
             // ===== 顶部栏 =====
-            Panel topBar = new Panel { Dock = DockStyle.Top, Height = 70, BackColor = Color.White };
+            // 【修改】顶部栏不再分两行（期号行 + 截止时间行），高度由 70 收缩为 48。
+            Panel topBar = new Panel { Dock = DockStyle.Top, Height = 48, BackColor = Color.White };
 
             Panel termRow = new Panel { Dock = DockStyle.Top, Height = 48 };
             _cmbTerms = new ComboBox
@@ -92,33 +93,38 @@ namespace SporteryForFun
                     "5. 只设一个浮动奖级（一等奖均分当期奖池），单注奖金以开奖公告为准。",
                     "任选9场游戏规则", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
+            // 【新增】“截止投注”标签改为与期号下拉框同一行、紧贴其右侧显示。
+            // 固定宽度 230 足以容纳 “截止投注：2026-12-10 22:00:00” 这类最长文本；
+            // 垂直方向与下拉框同高（y=8、高 30），保证两者视觉基线一致。
+            _lblDeadline = new Label
+            {
+                Text = "截止投注：--",
+                AutoSize = false,
+                Location = new Point(_cmbTerms.Right + 14, 8),
+                Size = new Size(230, 30),
+                Font = UiFonts.Get("微软雅黑", 9F),
+                ForeColor = Color.FromArgb(80, 80, 80),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+
             termRow.Controls.Add(_cmbTerms);
+            termRow.Controls.Add(_lblDeadline);
             termRow.Controls.Add(btnRules);
 
             // 【新增】“游戏规则”始终贴右上角，随面板宽度自适应（面板改到左侧较窄区域后仍不被裁剪）。
             Action layoutRules = () =>
             {
-                int maxLeft = 16 + _cmbTerms.Width + 12;
+                // 【修改】“游戏规则”的最左边界改为跟随“截止投注”标签的右缘，
+                // 否则它会覆盖到下拉框右侧的截止时间文本。
+                int maxLeft = _lblDeadline.Right + 12;
                 int left = termRow.ClientSize.Width - btnRules.Width - 16;
                 btnRules.Location = new Point(Math.Max(maxLeft, left), 7);
             };
             termRow.Resize += (s, e) => layoutRules();
             layoutRules();
 
-            Panel deadlineRow = new Panel { Dock = DockStyle.Fill };
-            _lblDeadline = new Label
-            {
-                Text = "截止投注：--",
-                AutoSize = false,
-                Dock = DockStyle.Fill,
-                Font = UiFonts.Get("微软雅黑", 9F),
-                ForeColor = Color.FromArgb(80, 80, 80),
-                TextAlign = ContentAlignment.TopLeft,
-                Padding = new Padding(18, 0, 0, 0)
-            };
-            deadlineRow.Controls.Add(_lblDeadline);
-
-            topBar.Controls.Add(deadlineRow);
+            // 【修改】“截止投注”已移入 termRow 与下拉框同行显示，
+            // 原来承载它的独立行面板（deadlineRow）不再需要，故整段移除。
             topBar.Controls.Add(termRow);
 
             // ===== 中部卡片列表 =====

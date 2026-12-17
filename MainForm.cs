@@ -47,6 +47,10 @@ namespace SporteryForFun
         private Button btnMultiplier;
         // “保存方案”按钮，把当前选号写入历史记录。
         private Button btnSave;
+        // “刷新”按钮：重新拉取竞猜场次与最新赔率，同时保留当前已选赔率不变。
+        private Button btnRefresh;
+        // “清空”按钮：清空当前所有已选赔率（选中的过关方式/倍数一并复位）。
+        private Button btnClear;
         // 底部面板中“理论最高奖”信息块。
         private Panel pnlMaxBonus;
         // 理论最高奖的标题与数值标签。
@@ -349,11 +353,11 @@ namespace SporteryForFun
             bottomPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Visible = false };
             bottomPanel.Paint += (s, e) => { using var pen = new Pen(Color.LightGray, 1); e.Graphics.DrawLine(pen, 0, 0, bottomPanel.Width, 0); };
 
-            btnPassType = new Button { Text = "单关", Location = new Point(10, 12), Size = new Size(80, 40), FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 11F, FontStyle.Bold), Cursor = Cursors.Hand };
+            btnPassType = new Button { Text = "单关", Location = new Point(8, 12), Size = new Size(72, 40), FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 11F, FontStyle.Bold), Cursor = Cursors.Hand };
             btnPassType.FlatAppearance.BorderColor = Color.LightGray;
             btnPassType.Click += BtnPassType_Click;
 
-            lblBadge = new Label { Text = "0", Location = new Point(72, 3), Size = new Size(27, 27), BackColor = Color.Transparent, ForeColor = Color.White, TextAlign = ContentAlignment.MiddleCenter, Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold) };
+            lblBadge = new Label { Text = "0", Location = new Point(64, 3), Size = new Size(27, 27), BackColor = Color.Transparent, ForeColor = Color.White, TextAlign = ContentAlignment.MiddleCenter, Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold) };
             lblBadge.Paint += (s, e) =>
             {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -365,32 +369,43 @@ namespace SporteryForFun
                 }
             };
 
-            btnMultiplier = new Button { Text = "1 倍", Location = new Point(115, 12), Size = new Size(80, 40), FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 11F, FontStyle.Bold), Cursor = Cursors.Hand };
+            btnMultiplier = new Button { Text = "1 倍", Location = new Point(92, 12), Size = new Size(72, 40), FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 11F, FontStyle.Bold), Cursor = Cursors.Hand };
             btnMultiplier.FlatAppearance.BorderColor = Color.LightGray;
             btnMultiplier.Click += BtnMultiplier_Click;
 
-            pnlMaxBonus = new Panel { Location = new Point(210, 2), Size = new Size(100, 60) };
+            pnlMaxBonus = new Panel { Location = new Point(176, 2), Size = new Size(98, 60) };
             lblMaxBonusTitle = new Label { Text = "最高奖", Dock = DockStyle.Top, Height = 22, Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.DimGray, TextAlign = ContentAlignment.BottomCenter };
             lblMaxBonusValue = new Label { Text = "0.00 元", Dock = DockStyle.Fill, Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Red, TextAlign = ContentAlignment.TopCenter };
             pnlMaxBonus.Controls.Add(lblMaxBonusValue);
             pnlMaxBonus.Controls.Add(lblMaxBonusTitle);
 
-            pnlAmount = new Panel { Location = new Point(325, 2), Size = new Size(100, 60) };
+            pnlAmount = new Panel { Location = new Point(282, 2), Size = new Size(98, 60) };
             lblAmountTitle = new Label { Text = "金额", Dock = DockStyle.Top, Height = 22, Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.DimGray, TextAlign = ContentAlignment.BottomCenter };
             lblAmountValue = new Label { Text = "0 元", Dock = DockStyle.Fill, Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold), ForeColor = Color.Red, TextAlign = ContentAlignment.TopCenter };
             pnlAmount.Controls.Add(lblAmountValue);
             pnlAmount.Controls.Add(lblAmountTitle);
 
-            chkOnlySelected = new CheckBox { Text = "只看已选", Location = new Point(445, 22), AutoSize = true, Font = UiFonts.Get("微软雅黑", 11F), Cursor = Cursors.Hand };
+            chkOnlySelected = new CheckBox { Text = "只看已选", Location = new Point(388, 22), AutoSize = true, Font = UiFonts.Get("微软雅黑", 11F), Cursor = Cursors.Hand };
             chkOnlySelected.CheckedChanged += ChkOnlySelected_CheckedChanged;
 
-            btnSave = new Button { Text = "保存", Location = new Point(610, 12), Size = new Size(100, 40), FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold), BackColor = Color.Blue, ForeColor = Color.White, Cursor = Cursors.Hand };
+            // 右侧操作按钮组：刷新 / 清空 / 保存，贴面板右缘排列（保存仍为蓝色主按钮）。
+            // 面板宽约 730，右缘统一收到 720（留 10px 边距）；
+            // 三按钮整体右移并略缩窄（60/60/80），与左侧“只看已选”复选框（右缘约 490）拉开约 20px 间隙，避免重叠遮挡。
+            btnRefresh = new Button { Text = "刷新", Location = new Point(512, 12), Size = new Size(60, 40), FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 11F), BackColor = Color.White, ForeColor = Color.Black, Cursor = Cursors.Hand };
+            btnRefresh.FlatAppearance.BorderColor = Color.LightGray;
+            btnRefresh.Click += BtnRefresh_Click;
+
+            btnClear = new Button { Text = "清空", Location = new Point(576, 12), Size = new Size(60, 40), FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 11F), BackColor = Color.White, ForeColor = Color.Black, Cursor = Cursors.Hand };
+            btnClear.FlatAppearance.BorderColor = Color.LightGray;
+            btnClear.Click += BtnClear_Click;
+
+            btnSave = new Button { Text = "保存", Location = new Point(640, 12), Size = new Size(80, 40), FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold), BackColor = Color.Blue, ForeColor = Color.White, Cursor = Cursors.Hand };
             btnSave.FlatAppearance.BorderColor = Color.LightGray;
             btnSave.Click += BtnSave_Click;
 
             lblHint = new Label { Name = "lblHint", Text = "红色框选可投单关，至少选择二场比赛", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(20, 0, 0, 0), Font = UiFonts.Get("微软雅黑", 11F, FontStyle.Bold), ForeColor = Color.Firebrick, Visible = false };
 
-            bottomPanel.Controls.AddRange(new Control[] { btnPassType, btnMultiplier, pnlMaxBonus, pnlAmount, chkOnlySelected, lblHint, lblBadge, btnSave });
+            bottomPanel.Controls.AddRange(new Control[] { btnPassType, btnMultiplier, pnlMaxBonus, pnlAmount, chkOnlySelected, lblHint, lblBadge, btnRefresh, btnClear, btnSave });
             lblBadge.BringToFront();
         }
 
@@ -882,6 +897,54 @@ namespace SporteryForFun
             }
         }
 
+        // “刷新”回调：重新拉取竞猜场次与最新赔率，但保留当前已选赔率（等价于点击“竞彩场次”后维持选中状态）。
+        private async void BtnRefresh_Click(object sender, EventArgs e)
+        {
+            // 请求期间禁用按钮，避免用户连点触发并发拉取与重复快照。
+            btnRefresh.Enabled = false;
+            try
+            {
+                // preserveSelection=true：FetchMatchesAsync 内部会先按场次号快照选择，重建卡片后写回。
+                await FetchMatchesAsync(preserveSelection: true);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"刷新失败: {ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                btnRefresh.Enabled = true;
+            }
+        }
+
+        // “清空”回调：清空当前所有已选赔率，并复位过关方式/倍数与底部面板。
+        private void BtnClear_Click(object sender, EventArgs e)
+        {
+            // 逐张卡片清空数据层选中集合并复位界面高亮，不重建卡片，避免列表闪动。
+            foreach (var card in _allCards)
+            {
+                var m = card.MatchData;
+                if (m == null) continue;
+                m.SelectedHad?.Clear();
+                m.SelectedHhad?.Clear();
+                card.ClearSelectionVisual();
+            }
+
+            // 复位过关方式与倍数到初始状态。
+            _currentPassType = "";
+            _currentMultiplier = 1;
+            btnPassType.Text = "单关";
+            btnMultiplier.Text = "1 倍";
+            lblBadge.Text = "0";
+
+            // 若正处于“只看已选”，先取消勾选以恢复显示全部场次，否则会停留在空列表。
+            if (chkOnlySelected.Checked) chkOnlySelected.Checked = false;
+            else ChkOnlySelected_CheckedChanged(null, null);
+
+            // 无选中项，UpdateBottomPanel 会自动收起底部面板。
+            UpdateBottomPanel();
+        }
+
         // “保存方案”回调：校验选号，计算注数/花费/最高奖，写入历史记录并刷新列表。
         private void BtnSave_Click(object sender, EventArgs e)
         {
@@ -1058,6 +1121,8 @@ namespace SporteryForFun
                 pnlMaxBonus.Visible = false;
                 pnlAmount.Visible = false;
                 chkOnlySelected.Visible = false;
+                btnRefresh.Visible = false;
+                btnClear.Visible = false;
                 if (chkOnlySelected.Checked) ChkOnlySelected_CheckedChanged(null, null);
                 return;
             }
@@ -1070,6 +1135,8 @@ namespace SporteryForFun
             pnlMaxBonus.Visible = true;
             pnlAmount.Visible = true;
             chkOnlySelected.Visible = true;
+            btnRefresh.Visible = true;
+            btnClear.Visible = true;
 
             lblBadge.Text = matchCount.ToString();
 
@@ -2273,8 +2340,28 @@ namespace SporteryForFun
         #region 6. 网络请求：获取赛事数据与解析
 
         // 请求竞彩官方接口，解析赛程后按“编号前两位”分组、按推算日期升序排列，生成场次卡片。
-        private async Task FetchMatchesAsync()
+        private async Task FetchMatchesAsync(bool preserveSelection = false)
         {
+            // 【新增】刷新前快照当前已选赔率：键=场次编号 MatchNum，值=(HAD选中项, HHAD选中项)。
+            // “刷新”按钮要求只更新赔率、不改变选中状态，因此先把旧卡片上的选择存下来，
+            // 待新数据卡片创建后按场次号写回（新场次编号一致即可恢复，赔率取接口最新值）。
+            Dictionary<string, (List<string> had, List<string> hhad)> selectionSnapshot = null;
+            if (preserveSelection)
+            {
+                selectionSnapshot = new Dictionary<string, (List<string>, List<string>)>(StringComparer.Ordinal);
+                foreach (var card in _allCards)
+                {
+                    var m = card.MatchData;
+                    if (m == null || string.IsNullOrEmpty(m.MatchNum)) continue;
+                    if (HasAnySelection(m))
+                    {
+                        selectionSnapshot[m.MatchNum] = (
+                            new List<string>(m.SelectedHad ?? new List<string>()),
+                            new List<string>(m.SelectedHhad ?? new List<string>()));
+                    }
+                }
+            }
+
             // 【优化】批量增删卡片期间挂起布局，减少数百次布局计算与重绘
             matchListPanel.SuspendLayout();
             matchListPanel.Controls.Clear();
@@ -2363,6 +2450,17 @@ namespace SporteryForFun
 
                         foreach (var match in groupMatches)
                         {
+                            // 【新增】保留选中：刷新后按场次号把此前的选择写回到新数据上，
+                            // 赔率显示取接口最新值；若某选中项在新数据里已停售（赔率为"-"），
+                            // 选择仍保留（与该场赔率面板的点击保护一致），由用户自行决定是否取消。
+                            if (preserveSelection && selectionSnapshot != null
+                                && !string.IsNullOrEmpty(match.MatchNum)
+                                && selectionSnapshot.TryGetValue(match.MatchNum, out var snap))
+                            {
+                                match.SelectedHad = new List<string>(snap.had);
+                                match.SelectedHhad = new List<string>(snap.hhad);
+                            }
+
                             var card = new MatchCardControl(match);
                             card.OnMatchClicked += Card_OnMatchClicked;
                             card.OnSelectionChanged += Card_OnSelectionChanged;
@@ -2389,6 +2487,10 @@ namespace SporteryForFun
             finally
             {
                 matchListPanel.ResumeLayout(true); // 【修复】恢复布局并立即重排
+                // 【新增】保留选中刷新后，按恢复的选择重新展开并刷新底部统计（金额/最高奖随新赔率重算）。
+                // forceResetPassType 传 false：过关方式与倍数维持用户当前选择；若场次变少导致原串关非法，
+                // UpdateBottomPanel 内部会自动回退到合法默认值。
+                if (preserveSelection) UpdateBottomPanel(false);
                 // 【修复】先在 UI 线程把联赛名定型为 List，再交给后台任务；避免后台线程枚举界面控件集合造成竞态
                 var preloadLeagues = _allCards.Select(c => c.MatchData.LeagueAbbName).ToList();
                 // 【新增】触发后台空闲预加载，不阻塞前端
@@ -2420,7 +2522,7 @@ namespace SporteryForFun
         #region 7. AI 网页交互 (DeepSeek, 文心, 豆包, Kimi)
 
         // 默认的 AI 提示词模板
-        private const string DefaultPromptTemplate = "请根据最新的数据分析一下北京时间{dateStr}的{LeagueAllName}比赛，{HomeTeamName}对战{AwayTeamName}。请分析一下双方球队球员总价、球队战力、可能的比赛走势，以及各个平台预测的可能比分。";
+        private const string DefaultPromptTemplate = "请根据最新的数据分析一下北京时间[比赛时间]的[联赛名称]比赛，[主队]对战[客队]。请分析一下双方球队球员总价、球队战力、可能的比赛走势，以及各个平台预测的可能比分。";
 
         // 弹出 AI 提示词模板编辑窗体（校验关键变量、支持插入占位符）。
         private void ShowAITemplateEditor()
@@ -2477,7 +2579,7 @@ namespace SporteryForFun
                     Width = 180,
                     Margin = new Padding(0, 0, 10, 0)
                 };
-                cmbTags.Items.AddRange(new object[] { "{dateStr}", "{LeagueAllName}", "{HomeTeamName}", "{AwayTeamName}" });
+                cmbTags.Items.AddRange(new object[] { "[比赛时间]", "[联赛名称]", "[主队]", "[客队]" });
                 cmbTags.SelectedIndex = 0;
 
                 Button btnInsert = new Button
@@ -2547,10 +2649,10 @@ namespace SporteryForFun
                     string templateText = txtTemplate.Text;
 
                     List<string> missingTags = new List<string>();
-                    if (!templateText.Contains("{dateStr}")) missingTags.Add("{dateStr}");
-                    if (!templateText.Contains("{LeagueAllName}")) missingTags.Add("{LeagueAllName}");
-                    if (!templateText.Contains("{HomeTeamName}")) missingTags.Add("{HomeTeamName}");
-                    if (!templateText.Contains("{AwayTeamName}")) missingTags.Add("{AwayTeamName}");
+                    if (!templateText.Contains("[比赛时间]")) missingTags.Add("[比赛时间]");
+                    if (!templateText.Contains("[联赛名称]")) missingTags.Add("[联赛名称]");
+                    if (!templateText.Contains("[主队]")) missingTags.Add("[主队]");
+                    if (!templateText.Contains("[客队]")) missingTags.Add("[客队]");
 
                     if (missingTags.Count > 0)
                     {
@@ -2644,10 +2746,10 @@ namespace SporteryForFun
                 // ================= 3. 执行参数替换 =================
                 // 使用链式 Replace，将大括号内的占位符替换为真实数据
                 string prompt = template
-                    .Replace("{dateStr}", dateStr)
-                    .Replace("{LeagueAllName}", match.LeagueAllName)
-                    .Replace("{HomeTeamName}", match.HomeTeamName)
-                    .Replace("{AwayTeamName}", match.AwayTeamName);
+                    .Replace("[比赛时间]", dateStr)
+                    .Replace("[联赛名称]", match.LeagueAllName)
+                    .Replace("[主队]", match.HomeTeamName)
+                    .Replace("[客队]", match.AwayTeamName);
 
                 // ================= 4. 发送给浏览器 =================
                 string currentHost = webView.Source?.Host ?? "";

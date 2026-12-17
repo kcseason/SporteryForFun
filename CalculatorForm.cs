@@ -22,7 +22,8 @@
         private decimal _currentValue = 0m;
         // 上一次按下二元运算符时暂存的左操作数。
         private decimal _storedValue = 0m;
-        // 当前待执行的二元运算符：+ - × ÷，为空表示尚无待执行运算。
+        // 当前待执行的二元运算符：+ − × ÷；null 表示尚无待执行运算。判定一律走 HasPendingOperator，
+        // 避免 null 与空串两种“无运算”哨兵混用，导致按下 = 之后的连锁计算取错左操作数。
         private string _pendingOperator;
         // 是否处于“等待输入新数字”状态：按下运算符或等号后为 true，下一次输入数字会清空当前显示重新开始。
         private bool _isNewEntry = true;
@@ -30,6 +31,15 @@
         private bool _isResultDisplayed = false;
         // 是否出现错误（除零、负数开方、0 取倒数等），错误态下除 C/CE 外按键不响应。
         private bool _hasError = false;
+
+        /// <summary>
+        /// 是否存在待执行的二元运算（空串与 null 均视为“无”）。
+        /// 统一由本属性判定，避免各处写法不一致导致连锁计算出错。
+        /// </summary>
+        private bool HasPendingOperator
+        {
+            get { return !string.IsNullOrEmpty(_pendingOperator); }
+        }
 
         // ===== 内存功能状态 =====
 
@@ -351,7 +361,7 @@
         {
             _currentValue = 0m;
             _storedValue = 0m;
-            _pendingOperator = string.Empty;
+            _pendingOperator = null;
             _isNewEntry = true;
             _isResultDisplayed = false;
             _hasError = false;
@@ -378,13 +388,13 @@
             _canRepeatEquals = false;
 
             // 连续按运算符（未输入新数）时，仅替换运算符，不重复计算。
-            if (_isNewEntry && _pendingOperator != null)
+            if (_isNewEntry && HasPendingOperator)
             {
                 _pendingOperator = op;
                 return;
             }
 
-            if (_pendingOperator != null)
+            if (HasPendingOperator)
             {
                 decimal result = ComputeBinary(_storedValue, _currentValue, _pendingOperator);
                 if (_hasError) return;
@@ -407,19 +417,21 @@
         {
             if (_hasError) return;
 
-            if (_canRepeatEquals && _pendingOperator == null)
+            if (_canRepeatEquals && !HasPendingOperator)
             {
                 // 重复按等号：对当前结果再执行一次上一次运算。
                 decimal repeatResult = ComputeBinary(_currentValue, _lastRepeatOperand, _lastRepeatOp);
                 if (_hasError) return;
                 _currentValue = repeatResult;
+                // 结果同时作为下一次运算的左操作数，保证连按 = 与随后按运算符都从结果继续。
+                _storedValue = repeatResult;
                 ShowValue(repeatResult);
                 _isNewEntry = true;
                 _isResultDisplayed = true;
                 return;
             }
 
-            if (_pendingOperator == null)
+            if (!HasPendingOperator)
             {
                 // 没有待执行运算：等号仅确认当前值。
                 _isResultDisplayed = true;
@@ -435,8 +447,10 @@
             if (_hasError) return;
 
             _currentValue = result;
+            // 关键修复：把结果写回左操作数，否则按下 = 之后再按运算符会沿用旧的左操作数。
+            _storedValue = result;
             ShowValue(result);
-            _pendingOperator = string.Empty;
+            _pendingOperator = null;
             _isNewEntry = true;
             _isResultDisplayed = true;
 
@@ -471,21 +485,21 @@
 
         // ================= 一元运算 =================
 
-        // 百分号：对齐标准计算器语义——若有待执行运算符，按“左操作数的百分比”解释（如 200+10%=220），否则当前值变为 0。
+        // 百分号：对齐标准计算器语义——加减场景按“左操作数的百分比”解释（如 200+10%=220）；
+        // 乘除场景或无待执行运算时，直接取当前值的百分之一（如 50 % = 0.5）。
         private void ApplyPercent()
         {
             if (_hasError) return;
             decimal value;
-            if (_pendingOperator != null)
+            if (HasPendingOperator && (_pendingOperator == "+" || _pendingOperator == "−"))
             {
-                // 标准计算器：百分比基于左操作数（加减场景）；乘除场景直接用 x/100。
-                value = (_pendingOperator == "+" || _pendingOperator == "−")
-                    ? _storedValue * _currentValue / 100m
-                    : _currentValue / 100m;
+                // 加减场景：百分比按“左操作数的百分比”解释（200 + 10% = 220）。
+                value = _storedValue * _currentValue / 100m;
             }
             else
             {
-                value = 0m;
+                // 乘除场景或无待执行运算：取当前值的百分之一（50 % = 0.5），与系统计算器一致。
+                value = _currentValue / 100m;
             }
             _currentValue = value;
             ShowValue(value);

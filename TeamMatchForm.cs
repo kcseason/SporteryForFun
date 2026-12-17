@@ -90,6 +90,11 @@
             _grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Color.FromArgb(230, 230, 230);
             _grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = Color.Black;
 
+            // 数据行高：默认行高偏矮（约 22 px），10pt 中文字体下各行显得拥挤、文字上下易被裁剪；
+            // 这里统一加高到 32 px，与上方 34 px 的表头保持协调。由于上面已设 AllowUserToResizeRows = false，
+            // 用户无法拖拽改变行高，故此处设的 32 px 即为最终行高，需要更矮/更高时改这一个数字即可。
+            _grid.RowTemplate.Height = 32;
+
             // 利用反射开启双缓冲，减少编辑/滚动时的闪烁（与本项目其它表格控件的处理一致）。
             typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.SetValue(_grid, true, null);
 

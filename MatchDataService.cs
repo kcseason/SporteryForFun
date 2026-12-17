@@ -159,7 +159,7 @@ namespace SporteryForFun
             string cleanLocal = localName.Replace("队", "").Replace("FC", "").Replace(" ", "");
             string cleanThird = thirdName.Replace("队", "").Replace("FC", "").Replace(" ", "");
 
-            if (teamNameList[localName].FirstOrDefault(x => x.Equals(thirdName)) != null)
+            if (teamNameList.TryGetValue(localName, out var value) && value.Contains(thirdName))
                 return true;
 
             //// 【修复】原写法因 && 优先级高于 || 导致中间项恒为假、特例匹配失效且不对称

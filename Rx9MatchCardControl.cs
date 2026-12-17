@@ -53,7 +53,7 @@ namespace SporteryForFun
         {
             this.Width = 680;
             this.Height = 110;
-            this.BackColor = ColorTranslator.FromHtml("#EDEDED"); ;
+            this.BackColor = ColorTranslator.FromHtml("#D1D1D1"); ;
             this.Margin = new Padding(2, 0, 2, 4);
 
             EnableDoubleBuffer();

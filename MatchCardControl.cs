@@ -425,6 +425,20 @@
 
         #region 3. 状态更新与逻辑判定
 
+        // 清空所有赔率块的选中高亮（外部已先清空数据层 SelectedHad/SelectedHhad 后调用）。
+        // 比分未录入时 UpdateOddsGreyedOutState 仅按选中集合复位颜色即可；这里直接复用，
+        // 保证“清空”后界面与数据一致地回到全部白底、无置灰的初始状态。
+        /// <summary>
+        /// 清空赔率块的选中视觉状态（红底白字复位为白底黑字），不修改任何数据。
+        /// 数据层的 SelectedHad / SelectedHhad 由调用方负责清空。
+        /// </summary>
+        public void ClearSelectionVisual()
+        {
+            // 复位基础颜色：选中集合已被外部清空，六个赔率块都会回到白底；
+            // 此时不应再按比分置灰（因为已无任何选中项需要标错），故只复位、不执行置灰判定。
+            ResetAllPanelColors();
+        }
+
         // 更新置灰状态：先复位颜色；比分录满后把“已选但未猜中”的选项置灰。
         /// <summary>
         /// 更新置灰状态。
