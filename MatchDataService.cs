@@ -188,7 +188,7 @@ namespace SporteryForFun
             //   (IsShengjilianhe(cleanLocal) && IsShengjilianhe(cleanThird)))
             //    return true;
 
-            return cleanLocal.Contains(cleanThird) || cleanThird.Contains(cleanLocal);
+            return ((cleanLocal.Contains(cleanThird) || cleanThird.Contains(cleanLocal)) && (!cleanThird.Equals(cleanLocal + "女足")));
         }
 
         // 为一条记录拉取实时/完赛比分并按队名匹配回填（含比赛进程）；useCache=false 时强制走网络取最新。

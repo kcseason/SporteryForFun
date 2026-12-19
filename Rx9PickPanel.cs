@@ -1,11 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Drawing;
-using System.Linq;
-using System.Threading.Tasks;
-using System.Windows.Forms;
-
-namespace SporteryForFun
+﻿namespace SporteryForFun
 {
     // 任选9场整页选号面板：期号下拉、截止时间、14 场对阵列表与底部金色操作栏。
     // 用法：作为右侧内容面板加入主界面；点“确定”后通过 OnConfirm 事件把方案交给主界面保存。

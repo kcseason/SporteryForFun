@@ -1,6 +1,4 @@
-using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.IO;
 
 namespace SporteryForFun
 {

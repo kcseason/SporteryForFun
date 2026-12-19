@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-
 namespace SporteryForFun
 {
     // ================= 用于解析球小策（qiuxiaoce）JSON 的实体类 =================

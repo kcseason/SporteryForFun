@@ -1,7 +1,4 @@
-﻿using System.Collections.Generic;
-using System.Drawing;
-
-namespace SporteryForFun
+﻿namespace SporteryForFun
 {
     /// <summary>
     /// 【新增】界面字体缓存：把高频、重复创建的 Font 复用起来。

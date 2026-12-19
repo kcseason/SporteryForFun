@@ -51,6 +51,33 @@
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public Func<MatchCardControl, bool> BeforeAddSelection { get; set; }
 
+        // 【新增】明细编辑态下，点击“删除”按钮时触发，由主窗体删除本场卡片及其比赛数据。
+        public event EventHandler<MatchModel> OnDeleteMatch;
+        // 【新增】明细编辑态下，时间/让球/赔率任一被修改时触发，主窗体据此即时重算理论奖与当前奖金。
+        public event Action<MatchCardControl> OnDetailEdited;
+
+        // 【新增】明细记录是否处于编辑态（区别于 IsReadOnly：明细卡片始终只读选择，但编辑态可改时间/让球/赔率/删除）。
+        private bool _isDetailEditable = false;
+        // 【新增】明细编辑态的覆盖输入框：比赛时间（父容器为 leftPanel）、让球数（父容器为让球单元格）。
+        private TextBox _txtEditTime, _txtEditGoalLine;
+        // 【新增】明细编辑态覆盖在 6 个赔率值上的输入框，顺序与 6 个赔率面板一一对应。
+        // 每个框直接加入对应赔率格子的 innerLayout（右列），用 Dock=Right 定位，避免跨容器坐标换算。
+        private readonly List<TextBox> _editOddsBoxes = new List<TextBox>();
+        // 【新增】记录每个赔率编辑框所在的 innerLayout（赔率格右列表格），退出编辑时把 Label 放回原格。
+        private readonly Dictionary<string, TableLayoutPanel> _boxParent = new Dictionary<string, TableLayoutPanel>();
+        // 【新增】明细编辑态显示在让球行最右侧（赔率表格右缘外）的删除按钮；父容器为 bodyPanel。
+        private RoundedButton _btnDeleteMatch;
+        // 【新增】标记当前正在用代码给编辑框赋值，抑制 TextChanged 联动，避免初始化/刷新时误触发重算。
+        private bool _isLoadingEditValues = false;
+        // 【新增】让球圆圈所在单元格缓存（编辑态在其上覆盖输入框，并临时隐藏圆圈）。
+        private Panel _pnlGoalCell;
+        // 【新增】编辑态是否隐藏让球圆圈绘制（输入框接管显示），单元格本身仍可见。
+        private bool _goalCircleHidden = false;
+        // 【新增】承载赔率表格与（只读模式下）操作按钮的主体面板缓存；删除按钮按其右缘定位。
+        private Panel _bodyPanel;
+        // 【新增】赔率表格容器缓存（宽 520）；删除按钮放在它右缘之外。
+        private Panel _tableContainer;
+
         // --- 控件引用缓存 (优化点：避免使用 Controls.Find 导致性能低下) ---
         // 编号/联赛/时间标签缓存（避免用 Controls.Find 查找）。
         private Label _lblMatchNum, _lblLeague, _lblTime;
@@ -95,6 +122,9 @@
 
             InitializeUI();
             BindData();
+
+            // 【新增】明细编辑态的覆盖控件依赖最终布局坐标，尺寸变化后重新定位一次。
+            this.Resize += (s, e) => { if (_isDetailEditable) PositionEditOverlays(); };
         }
 
         // 设置比分是否可编辑：可编辑时显示输入框，否则显示只读文本。
@@ -105,6 +135,386 @@
         {
             _isScoreEditable = editable;
             ArrangeTeams(_pnlTeams);
+        }
+
+        // 【新增】明细记录编辑态开关：开启后允许修改比赛时间、让球数、赔率，并显示“删除”按钮；
+        // 关闭后移除这些覆盖输入框与删除按钮，恢复纯只读明细。
+        // 说明：明细卡片 IsReadOnly 恒为 true（不允许点选赔率），本方法在其之上额外开放“改值”能力。
+        public void SetDetailEditable(bool editable)
+        {
+            _isDetailEditable = editable;
+
+            // 比赛时间：编辑态在左侧 leftPanel 上、时间标签位置覆盖一个输入框，非编辑态隐藏。
+            if (editable && _txtEditTime == null)
+            {
+                _txtEditTime = new TextBox
+                {
+                    Name = "txtEditTime",
+                    Font = UiFonts.Get("微软雅黑", 9F),
+                    BorderStyle = BorderStyle.FixedSingle,
+                    // 【修改】编辑态输入框统一为系统默认底色（白底黑字），不跟随单元格底色
+                    BackColor = SystemColors.Window,
+                    ForeColor = SystemColors.WindowText,
+                    Visible = false
+                };
+                _txtEditTime.TextChanged += (s, e) =>
+                {
+                    if (_isLoadingEditValues) return;
+                    MatchData.MatchTime = _txtEditTime.Text.Trim();
+                    OnDetailEdited?.Invoke(this);
+                };
+                // 直接放进时间标签所在的 leftPanel，避免跨容器坐标换算。
+                _lblTime.Parent.Controls.Add(_txtEditTime);
+            }
+            if (_txtEditTime != null)
+            {
+                if (editable) _txtEditTime.Text = FormatTimeForEdit(MatchData.MatchTime);
+                _txtEditTime.Visible = editable;
+            }
+            // 编辑态用输入框覆盖时间，同时隐藏底层时间文字，避免白底透字形成叠影。
+            _lblTime.Visible = !editable;
+
+            // 让球数：编辑态在让球单元格上覆盖一个输入框（圆圈同时隐藏，避免叠影）。
+            if (editable && _txtEditGoalLine == null)
+            {
+                _txtEditGoalLine = new TextBox
+                {
+                    Name = "txtEditGoalLine",
+                    Font = UiFonts.Get("微软雅黑", 9F),
+                    TextAlign = HorizontalAlignment.Center,
+                    BorderStyle = BorderStyle.FixedSingle,
+                    // 【修改】编辑态输入框统一为系统默认底色（白底黑字），不跟随单元格底色
+                    BackColor = SystemColors.Window,
+                    ForeColor = SystemColors.WindowText,
+                    Visible = false
+                };
+                _txtEditGoalLine.KeyPress += (s, e) =>
+                {
+                    // 仅允许数字、负号、加号、小数点与控制键（退格等）。
+                    if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar)
+                        && e.KeyChar != '-' && e.KeyChar != '+' && e.KeyChar != '.')
+                    {
+                        e.Handled = true;
+                    }
+                };
+                _txtEditGoalLine.TextChanged += (s, e) =>
+                {
+                    if (_isLoadingEditValues) return;
+                    MatchData.GoalLine = _txtEditGoalLine.Text.Trim();
+                    // 让球圆圈上的数字也同步（输入框移走后能看到新值）。
+                    _pnlGoalCell?.Invalidate();
+                    OnDetailEdited?.Invoke(this);
+                };
+                // 直接放进让球圆圈所在单元格，相对坐标定位。
+                _pnlGoalCell?.Controls.Add(_txtEditGoalLine);
+            }
+            if (_txtEditGoalLine != null)
+            {
+                if (editable) _txtEditGoalLine.Text = MatchData.GoalLine;
+                _txtEditGoalLine.Visible = editable;
+            }
+            if (_pnlGoalCell != null) _pnlGoalCell.Visible = true; // 单元格始终可见，仅隐藏其圆圈绘制
+            _goalCircleHidden = editable;
+            _pnlGoalCell?.Invalidate();
+
+            // 6 个赔率值：首次进入编辑态时惰性创建输入框（先挂卡片根并隐藏，不参与表格布局）。
+            if (editable && _editOddsBoxes.Count == 0)
+            {
+                CreateOddsEditBoxes();
+            }
+            if (editable)
+            {
+                // 进入编辑：把赔率数字 Label 移出格子，再把输入框移入右列独占，行高与底色保持不变。
+                DetachOddsLabels();
+                foreach (var box in _editOddsBoxes)
+                {
+                    _isLoadingEditValues = true;
+                    box.Text = ReadOddsValue(box.Tag as string);
+                    _isLoadingEditValues = false;
+                    MoveOddsBoxToCell(box, show: true);
+                }
+                // 编辑态输入框统一使用系统默认底色（白底黑字），不跟随单元格底色
+                ApplyEditBoxDefaultColors();
+            }
+            else
+            {
+                // 退出编辑：输入框移回卡片根隐藏，赔率 Label 放回原格。
+                foreach (var box in _editOddsBoxes) MoveOddsBoxToCell(box, show: false);
+                RestoreOddsLabels();
+            }
+
+            // “删除”按钮：编辑态显示在赔率表格右缘外、垂直对齐第二行（让球行）。
+            EnsureDeleteButton();
+            if (_btnDeleteMatch != null)
+            {
+                _btnDeleteMatch.Visible = editable;
+                if (editable) _btnDeleteMatch.BringToFront();
+            }
+
+            if (editable)
+            {
+                // 依赖布局完成后再定位覆盖控件；首次构造时表格尺寸尚未就绪，延迟一拍并在布局后再定位。
+                PositionEditOverlays();
+                this.BeginInvoke(new Action(PositionEditOverlays));
+            }
+        }
+
+        // 【新增】把比赛时间格式化为编辑框里显示的 HH:mm（无法解析时原样返回）。
+        private static string FormatTimeForEdit(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+            if (DateTime.TryParse(raw, out var t)) return t.ToString("HH:mm");
+            var parts = raw.Split(':');
+            return parts.Length >= 2 ? $"{parts[0]}:{parts[1]}" : raw;
+        }
+
+        // 【新增】按标签名读取当前赔率值（写回 MatchData 的 Had*/Hhad* 字段后用于回填编辑框）。
+        private string ReadOddsValue(string tag)
+        {
+            if (string.IsNullOrEmpty(tag)) return "-";
+            return tag switch
+            {
+                "lblHadWin" => MatchData.HadWin,
+                "lblHadDraw" => MatchData.HadDraw,
+                "lblHadLose" => MatchData.HadLose,
+                "lblHhadWin" => MatchData.HhadWin,
+                "lblHhadDraw" => MatchData.HhadDraw,
+                "lblHhadLose" => MatchData.HhadLose,
+                _ => "-"
+            };
+        }
+
+        // 【新增】创建 6 个替换赔率值的编辑框。
+        // 关键：赔率格 innerLayout 是 2 列(标题列+60px赔率列)的 TableLayoutPanel，同一单元格里放两个
+        // 子控件会被【垂直排列】而不是重叠，因此不能把输入框与赔率 Label 同格叠放（会把行撑高）。
+        // 这里让输入框创建后直接独占赔率列单元格；赔率 Label 在进入编辑态时由 SetDetailEditable
+        // 临时移出单元格（DetachOddsLabel），退出编辑时再放回（RestoreOddsLabels），保证行高不变。
+        private void CreateOddsEditBoxes()
+        {
+            string[] tags = { "lblHadWin", "lblHadDraw", "lblHadLose", "lblHhadWin", "lblHhadDraw", "lblHhadLose" };
+            foreach (var tag in tags)
+            {
+                var box = new TextBox
+                {
+                    Name = "editOdds_" + tag,
+                    Tag = tag,
+                    Font = UiFonts.Get("微软雅黑", 10F),
+                    // 右对齐并留出与原赔率文字一致的右侧空隙
+                    TextAlign = HorizontalAlignment.Right,
+                    // 显示实线边框（原来用 None 导致编辑框无边框）
+                    BorderStyle = BorderStyle.FixedSingle,
+                    Visible = false,
+                    Margin = new Padding(0),
+                    // 不用 Dock=Fill：原生单行 TextBox 文字基线天然偏上、无法垂直居中，
+                    // 改为固定高度 + 左右锚定，在单元格内垂直居中，宽度仍随格子伸缩。
+                    Anchor = AnchorStyles.Left | AnchorStyles.Right
+                };
+                // 赔率只允许数字与小数点。
+                box.KeyPress += (s, e) =>
+                {
+                    if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar) && e.KeyChar != '.') e.Handled = true;
+                };
+                box.TextChanged += (s, e) =>
+                {
+                    if (_isLoadingEditValues) return;
+                    WriteOddsValue(tag, box.Text.Trim());
+                    // 同步赔率 Label 的显示（退出编辑后仍显示新赔率）。
+                    var lbl = this.Controls.Find(tag, true).FirstOrDefault() as Label;
+                    if (lbl != null) lbl.Text = string.IsNullOrWhiteSpace(box.Text) ? "-" : box.Text.Trim();
+                    OnDetailEdited?.Invoke(this);
+                };
+                _editOddsBoxes.Add(box);
+
+                // 创建时统一挂到卡片根并隐藏，不放进赔率表格（隐藏的 TextBox 若在表格单元格内
+                // 仍可能参与行高计算）。进入编辑态时再由 MoveOddsBoxToCell 移入对应右列单元格。
+                box.Visible = false;
+                this.Controls.Add(box);
+
+                // 记录该输入框对应的赔率格 innerLayout（右列宿主），供进入/退出编辑时搬运。
+                var lbl = this.Controls.Find(tag, true).FirstOrDefault();
+                if (lbl?.Parent is TableLayoutPanel inner)
+                {
+                    _boxParent[tag] = inner;
+                }
+            }
+        }
+
+        // 【新增】把赔率编辑框在“卡片根（隐藏暂存）”与“赔率格右列单元格（显示编辑）”之间搬运。
+        private void MoveOddsBoxToCell(TextBox box, bool show)
+        {
+            string tag = box.Tag as string;
+            if (string.IsNullOrEmpty(tag)) return;
+            if (show && _boxParent.TryGetValue(tag, out var inner))
+            {
+                if (box.Parent != inner)
+                {
+                    if (box.Parent != null) box.Parent.Controls.Remove(box);
+                    inner.Controls.Add(box, 1, 0);
+                }
+                box.Visible = true;
+                LayoutOddsBox(box, inner);
+                box.BringToFront();
+            }
+            else
+            {
+                box.Visible = false;
+                if (box.Parent != this)
+                {
+                    if (box.Parent != null) box.Parent.Controls.Remove(box);
+                    this.Controls.Add(box);
+                }
+            }
+        }
+
+        // 【新增】在赔率右列单元格内布局编辑框：固定为 TextBox 推荐高度并垂直居中，
+        // 右侧留 6px 与原赔率文字的右边距对齐；宽度随单元格伸缩（配合左右锚定）。
+        private void LayoutOddsBox(TextBox box, TableLayoutPanel inner)
+        {
+            const int rightGap = 6;
+            int cellW = inner.ClientSize.Width > 0 ? inner.ClientSize.Width : inner.Width;
+            int cellH = inner.ClientSize.Height > 0 ? inner.ClientSize.Height : inner.Height;
+            int h = box.PreferredHeight > 0 ? box.PreferredHeight : 20;
+            box.Left = 0;
+            box.Width = Math.Max(20, cellW - rightGap);
+            box.Top = Math.Max(0, (cellH - h) / 2);
+            box.Height = h;
+        }
+
+        // 【新增】进入编辑态：把 6 个赔率 Label 从各自表格单元格移出并暂存，让编辑框独占赔率列。
+        // 移出后由 SetDetailEditable 统一显示输入框，从而保留“胜/平/负”标题、行高与选中底色不变。
+        private void DetachOddsLabels()
+        {
+            foreach (var box in _editOddsBoxes)
+            {
+                string tag = box.Tag as string;
+                if (string.IsNullOrEmpty(tag)) continue;
+                if (!_boxParent.TryGetValue(tag, out var inner) || inner == null) continue;
+                var lbl = this.Controls.Find(tag, true).FirstOrDefault() as Label;
+                if (lbl == null) continue;
+                // 仅从表格单元格移除，控件实例保留并挂到卡片根隐藏，退出时原样放回右列(1,0)
+                if (lbl.Parent != null) lbl.Parent.Controls.Remove(lbl);
+                lbl.Visible = false;
+                this.Controls.Add(lbl);
+            }
+        }
+
+        // 【新增】退出编辑态：把赔率 Label 放回原单元格右列，并隐藏编辑框，恢复纯只读明细。
+        private void RestoreOddsLabels()
+        {
+            foreach (var box in _editOddsBoxes)
+            {
+                string tag = box.Tag as string;
+                if (string.IsNullOrEmpty(tag)) continue;
+                box.Visible = false;
+                if (!(_boxParent.TryGetValue(tag, out var inner)) || inner == null) continue;
+                var lbl = this.Controls.Find(tag, true).FirstOrDefault() as Label;
+                if (lbl == null) continue;
+                // 从暂存父容器（卡片根）取下，放回 innerLayout 右列(1,0)
+                if (lbl.Parent != null) lbl.Parent.Controls.Remove(lbl);
+                inner.Controls.Add(lbl, 1, 0);
+                lbl.Visible = true;
+            }
+            // 注意：不清空 _boxParent，供后续再次进入/退出编辑复用
+        }
+
+        // 【修改】编辑态下所有可编辑输入框统一使用系统默认底色（白底黑字），
+        // 不再跟随单元格的选中红底 / 置灰底色。退出编辑（保存或取消）后输入框被移走、
+        // 赔率 Label 放回原格，底色自然恢复为原来的单元格背景色。
+        private void ApplyEditBoxDefaultColors()
+        {
+            foreach (var box in _editOddsBoxes)
+            {
+                box.BackColor = SystemColors.Window;
+                box.ForeColor = SystemColors.WindowText;
+            }
+            if (_txtEditTime != null)
+            {
+                _txtEditTime.BackColor = SystemColors.Window;
+                _txtEditTime.ForeColor = SystemColors.WindowText;
+            }
+            if (_txtEditGoalLine != null)
+            {
+                _txtEditGoalLine.BackColor = SystemColors.Window;
+                _txtEditGoalLine.ForeColor = SystemColors.WindowText;
+            }
+        }
+
+        // 【新增】把编辑后的赔率写回 MatchData 对应字段。
+        private void WriteOddsValue(string tag, string value)
+        {
+            string v = string.IsNullOrWhiteSpace(value) ? "-" : value;
+            switch (tag)
+            {
+                case "lblHadWin": MatchData.HadWin = v; break;
+                case "lblHadDraw": MatchData.HadDraw = v; break;
+                case "lblHadLose": MatchData.HadLose = v; break;
+                case "lblHhadWin": MatchData.HhadWin = v; break;
+                case "lblHhadDraw": MatchData.HhadDraw = v; break;
+                case "lblHhadLose": MatchData.HhadLose = v; break;
+            }
+        }
+
+        // 【新增】惰性创建“删除本场”按钮（挂到主体面板，位于赔率表格右缘外、对齐让球行）。
+        private void EnsureDeleteButton()
+        {
+            if (_btnDeleteMatch != null) return;
+            _btnDeleteMatch = new RoundedButton
+            {
+                Text = "删除",
+                Font = UiFonts.Get("微软雅黑", 9F),
+                ForeColor = Color.White,
+                BackColor = Color.Firebrick,
+                Cursor = Cursors.Hand,
+                Visible = false
+            };
+            _btnDeleteMatch.FlatAppearance.BorderSize = 0;
+            _btnDeleteMatch.Click += (s, e) => OnDeleteMatch?.Invoke(this, MatchData);
+            // 挂到 bodyPanel：它与赔率表格(tableContainer)是同一坐标系兄弟控件，右缘外约 70px 空隙可容纳。
+            _bodyPanel.Controls.Add(_btnDeleteMatch);
+            _btnDeleteMatch.BringToFront();
+        }
+
+        // 【新增】设置时间框、让球框、删除按钮的位置与大小。
+        // 赔率输入框已通过 Dock=Fill 放进各自格子，随表格自动伸缩，无需在此定位。
+        private void PositionEditOverlays()
+        {
+            if (!_isDetailEditable) return;
+
+            // 时间输入框：父容器即时间标签所在的 leftPanel，按标签相对坐标贴合覆盖。
+            if (_txtEditTime != null && _lblTime != null && _txtEditTime.Parent == _lblTime.Parent)
+            {
+                _txtEditTime.Location = new Point(_lblTime.Left - 2, _lblTime.Top - 2);
+                _txtEditTime.Size = new Size(60, 24);
+            }
+
+            // 让球输入框：父容器即让球单元格，居中覆盖。
+            if (_txtEditGoalLine != null && _pnlGoalCell != null && _txtEditGoalLine.Parent == _pnlGoalCell)
+            {
+                int w = Math.Min(32, _pnlGoalCell.Width - 4);
+                int h = 22;
+                _txtEditGoalLine.Location = new Point((_pnlGoalCell.Width - w) / 2, (_pnlGoalCell.Height - h) / 2);
+                _txtEditGoalLine.Size = new Size(w, h);
+                _txtEditGoalLine.BringToFront();
+            }
+
+            // 删除按钮：放在赔率表格右缘之外，垂直对齐第二行（让球行）。
+            // 明细只读时 bodyPanel 内只有 tableContainer(Dock=Left,宽520)，其右侧到卡片边约 70px。
+            if (_btnDeleteMatch != null && _tableContainer != null)
+            {
+                int rowH = _bodyPanel.Height / 2;
+                _btnDeleteMatch.Location = new Point(_tableContainer.Bounds.Right + 3, rowH + 2);
+                _btnDeleteMatch.Size = new Size(58, rowH - 4);
+                _btnDeleteMatch.BringToFront();
+            }
+
+            // 赔率编辑框：行高可能随卡片高度变化，重新垂直居中（宽度由左右锚定自动伸缩）。
+            foreach (var box in _editOddsBoxes)
+            {
+                if (box.Visible && box.Parent is TableLayoutPanel oddsInner)
+                {
+                    LayoutOddsBox(box, oddsInner);
+                }
+            }
         }
 
         // 设置比赛进程文本；由主窗体按“记录是否进行中”传入，空串即隐藏。
@@ -134,6 +544,30 @@
             // 更新布局和未中赔率的置灰状态
             ArrangeTeams(_pnlTeams);
             UpdateOddsGreyedOutState();
+
+            // 【新增】若处于明细编辑态，同步刷新时间/让球/赔率覆盖输入框的显示值。
+            if (_isDetailEditable) SyncEditBoxesFromData();
+        }
+
+        // 【新增】把 MatchData 的时间/让球/6 个赔率回填到编辑框（用 _isLoadingEditValues 抑制联动）。
+        private void SyncEditBoxesFromData()
+        {
+            _isLoadingEditValues = true;
+            try
+            {
+                if (_txtEditTime != null) _txtEditTime.Text = FormatTimeForEdit(MatchData.MatchTime);
+                if (_txtEditGoalLine != null) _txtEditGoalLine.Text = MatchData.GoalLine;
+                foreach (var box in _editOddsBoxes)
+                {
+                    box.Text = ReadOddsValue(box.Tag as string);
+                }
+            }
+            finally
+            {
+                _isLoadingEditValues = false;
+            }
+            ApplyEditBoxDefaultColors();
+            PositionEditOverlays();
         }
 
         #region 2. UI 初始化与布局构建
@@ -156,7 +590,7 @@
 
             // ---------- 2. 中间主体区域 ----------
             Panel centerPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(5, 0, 0, 0) };
-            Panel bodyPanel = new Panel { Dock = DockStyle.Fill };
+            _bodyPanel = new Panel { Dock = DockStyle.Fill };
 
             // 2.1 右侧操作按钮（只在非只读模式下显示）
             if (!IsReadOnly)
@@ -175,11 +609,11 @@
                 rightBtnLayout.Controls.Add(btnInfo, 0, 0);
                 rightBtnLayout.Controls.Add(btnAnalysis, 0, 1);
                 rightPanel.Controls.Add(rightBtnLayout);
-                bodyPanel.Controls.Add(rightPanel);
+                _bodyPanel.Controls.Add(rightPanel);
             }
 
             // 2.2 赔率表格
-            Panel tableContainer = new Panel { Dock = DockStyle.Left, Width = 520, BackColor = Color.Transparent };
+            _tableContainer = new Panel { Name = "tableContainer", Dock = DockStyle.Left, Width = 520, BackColor = Color.Transparent };
             TableLayoutPanel oddsTable = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 2, CellBorderStyle = TableLayoutPanelCellBorderStyle.Single, Margin = new Padding(0), BackColor = ColorTranslator.FromHtml("#EDEDED") };
 
             // 绘制表格左侧的特殊背景线
@@ -204,11 +638,12 @@
             oddsTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33F));
             oddsTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33F));
 
-            // 绘制“0”和“让球数”圆圈的方法
-            Action<Panel, string, Func<Color>> drawCircle = (p, text, getBgColor) =>
+            // 绘制“0”和“让球数”圆圈的方法；hiddenFunc 返回 true 时跳过绘制（编辑态由输入框接管）。
+            Action<Panel, string, Func<Color>, Func<bool>> drawCircle = (p, text, getBgColor, hiddenFunc) =>
             {
                 p.Paint += (s, e) =>
                 {
+                    if (hiddenFunc != null && hiddenFunc()) return;
                     e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                     int circleSize = 24;
                     Rectangle rect = new Rectangle((p.Width - circleSize) / 2, (p.Height - circleSize) / 2, circleSize, circleSize);
@@ -224,7 +659,7 @@
 
             // 第一行左侧 "0"
             Panel pnlZero = new Panel { Name = "pnlZero", Dock = DockStyle.Fill, BackColor = ColorTranslator.FromHtml("#EDEDED") };
-            drawCircle(pnlZero, "0", () => Color.Gray);
+            drawCircle(pnlZero, "0", () => Color.Gray, null);
             oddsTable.Controls.Add(pnlZero, 0, 0);
 
             // 第一行胜平负
@@ -236,14 +671,14 @@
             _pnlHadLose.Name = "pnlHadLose"; oddsTable.Controls.Add(_pnlHadLose, 3, 0);
 
             // 第二行左侧 "让球数"
-            Panel pnlGoalContainer = new Panel { Name = "pnlGoalContainer", Dock = DockStyle.Fill, BackColor = ColorTranslator.FromHtml("#EDEDED") };
-            drawCircle(pnlGoalContainer, MatchData.GoalLine, () =>
+            _pnlGoalCell = new Panel { Name = "pnlGoalContainer", Dock = DockStyle.Fill, BackColor = ColorTranslator.FromHtml("#EDEDED") };
+            drawCircle(_pnlGoalCell, MatchData.GoalLine, () =>
             {
                 if (string.IsNullOrEmpty(MatchData.GoalLine) || MatchData.GoalLine == "0" || MatchData.GoalLine == "-") return Color.Silver;
                 if (MatchData.GoalLine.StartsWith("-")) return Color.DeepPink;
                 return Color.LimeGreen;
-            });
-            oddsTable.Controls.Add(pnlGoalContainer, 0, 1);
+            }, () => _goalCircleHidden);
+            oddsTable.Controls.Add(_pnlGoalCell, 0, 1);
 
             // 第二行让球胜平负
             _pnlHhadWin = CreateOptionPanel("胜", "lblHhadWin", "h", true, _textFont, _oddsFont);
@@ -292,13 +727,13 @@
             addBorderAndTagPaint(_pnlHadDraw, () => MatchData.HadIsSingle, false);
             addBorderAndTagPaint(_pnlHadLose, () => MatchData.HadIsSingle, false);
 
-            addBorderAndTagPaint(pnlGoalContainer, () => MatchData.HhadIsSingle, false);
+            addBorderAndTagPaint(_pnlGoalCell, () => MatchData.HhadIsSingle, false);
             addBorderAndTagPaint(_pnlHhadWin, () => MatchData.HhadIsSingle, true);
             addBorderAndTagPaint(_pnlHhadDraw, () => MatchData.HhadIsSingle, false);
             addBorderAndTagPaint(_pnlHhadLose, () => MatchData.HhadIsSingle, false);
 
-            tableContainer.Controls.Add(oddsTable);
-            bodyPanel.Controls.Add(tableContainer);
+            _tableContainer.Controls.Add(oddsTable);
+            _bodyPanel.Controls.Add(_tableContainer);
 
             // 2.3 顶部：球队信息、比分控件
             _pnlTeams = new Panel { Name = "pnlTeams", Dock = DockStyle.Top, Height = 40, BackColor = Color.Transparent };
@@ -346,11 +781,15 @@
             _pnlTeams.Controls.AddRange(new Control[] { _lblHomeRank, _lblHomeTeam, _lblVs, _lblScoreDisplay, _txtHomeScore, _lblColon, _txtAwayScore, _lblAwayTeam, _lblAwayRank, _lblPeriod });
             _pnlTeams.Resize += (s, e) => ArrangeTeams(_pnlTeams);
 
-            centerPanel.Controls.Add(bodyPanel);
+            centerPanel.Controls.Add(_bodyPanel);
             centerPanel.Controls.Add(_pnlTeams);
 
             this.Controls.Add(centerPanel);
             this.Controls.Add(leftPanel);
+
+            // 【新增】编辑覆盖控件随容器布局变化重新定位（赔率框用 Dock=Fill 自动跟随，无需在此处理）。
+            _bodyPanel.Resize += (s, e) => { if (_isDetailEditable) PositionEditOverlays(); };
+            if (_pnlGoalCell != null) _pnlGoalCell.Resize += (s, e) => { if (_isDetailEditable) PositionEditOverlays(); };
         }
 
         // 创建单个赔率选项面板（左侧文字 + 右侧赔率），并绑定点击以切换选中。

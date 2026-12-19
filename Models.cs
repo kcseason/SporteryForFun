@@ -282,4 +282,29 @@ namespace SporteryForFun
         // 第三方球队名称（如“曼彻斯特城联队”）。
         public string ThirdPartyTeamName2 { get; set; }
     }
+
+    // 票据图片模型：每条数据对应一张已保存的投注票据图片，外键 HistoryId 指向一条选号记录（HistoryModel.Id）。
+    // 图片本体保存在可执行程序同目录的 ticket 文件夹下，数据库只保存相对文件名，便于整目录迁移。
+    /// <summary>
+    /// 票据图片模型：继承 <see cref="BasicModel"/>，由通用 ORM 自动建表（表名为类名 TicketModel）。
+    /// 每条记录对应一张票据图片，通过 <see cref="HistoryId"/> 关联到所属选号记录。
+    /// </summary>
+    public class TicketModel : BasicModel
+    {
+        // 外键：所属选号记录（HistoryModel）的主键 Id。
+        /// <summary>外键：所属选号记录的主键 Id。</summary>
+        public long HistoryId { get; set; }
+
+        // 图片相对路径（相对可执行程序目录，如 "ticket/2026121901.png"）；数据库不存绝对路径，避免迁移后失效。
+        /// <summary>图片相对路径（相对可执行程序目录，统一存放在 ticket 文件夹下）。</summary>
+        public string FilePath { get; set; }
+
+        // 票据对应的比赛日期（yyyy-MM-dd），用于按天命名（20261219、2026121901…）与展示。
+        /// <summary>票据对应的比赛日期（yyyy-MM-dd），用于按天命名与排序。</summary>
+        public string TicketDate { get; set; }
+
+        // 保存时间，便于多张票据排序与排查。
+        /// <summary>保存时间。</summary>
+        public System.DateTime SavedTime { get; set; } = System.DateTime.Now;
+    }
 }
