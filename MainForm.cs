@@ -245,6 +245,37 @@ namespace SporteryForFun
         private TabControl infoTabControl;
         // 排名页签中的积分榜表格。
         private DataGridView dgvStandings;         // 【新增】排名积分榜控件
+
+        // —— 资讯面板：阵容页（两队各自“上一场首发”列表）——
+        private Label _lblLineupHomeTitle;          // 主队“上一场首发”区块标题
+        private Label _lblLineupHomeSub;            // 主队区块说明行（对阵 / 日期 / 阵型 / 教练）
+        private Label _lblLineupAwayTitle;          // 客队“上一场首发”区块标题
+        private Label _lblLineupAwaySub;            // 客队区块说明行
+        private DataGridView dgvLineupHomeLeft;     // 主队上一场：该场主队首发
+        private DataGridView dgvLineupHomeRight;    // 主队上一场：该场客队首发
+        private DataGridView dgvLineupAwayLeft;     // 客队上一场：该场主队首发
+        private DataGridView dgvLineupAwayRight;    // 客队上一场：该场客队首发
+        private string _lineupLoadedKey;            // 阵容页已加载的比赛标识，避免重复请求
+
+        // —— 资讯面板：战绩页（近期战绩 + 历史交锋列表）——
+        private Button _btnStatsLast5;              // “近5场”切换按钮
+        private Button _btnStatsLast10;             // “近10场”切换按钮
+        private Label _lblFormHomeTitle;            // 主队近期战绩标题
+        private Label _lblFormHomeSub;              // 主队近期战绩汇总
+        private Label _lblFormAwayTitle;            // 客队近期战绩标题
+        private Label _lblFormAwaySub;              // 客队近期战绩汇总
+        private Label _lblH2HTitle;                 // 双方交锋标题
+        private Label _lblH2HSub;                   // 双方交锋汇总
+        private DataGridView dgvFormHome;           // 主队近期战绩列表
+        private DataGridView dgvFormAway;           // 客队近期战绩列表
+        private DataGridView dgvH2H;                // 双方历史交锋列表
+        private int _statsLimit = 10;               // 战绩筛选场数：5 或 10，默认 10
+        private string _statsLoadedKey;             // 战绩页已加载标识（比赛 + 场数）
+        // 战绩配色：胜方红色、负方绿色、平局双方浅蓝（“结果”列与两队队名统一使用）。
+        private static readonly Color ResultWinColor = Color.FromArgb(200, 40, 40);    // 胜：红
+        private static readonly Color ResultLoseColor = Color.FromArgb(30, 150, 80);   // 负：绿
+        private static readonly Color ResultDrawColor = Color.FromArgb(90, 150, 215);  // 平：浅蓝
+
         // 当前资讯面板对应的比赛，用于切换/刷新。
         private MatchModel _currentInfoMatch;      // 【新增】记录当前资讯所属的比赛
         // 待发送的 AI 提示词：跨页面导航时先缓存，加载完成后再注入。
@@ -770,7 +801,17 @@ namespace SporteryForFun
             // 【新增】监听 Tab 切换事件
             infoTabControl.SelectedIndexChanged += async (s, e) =>
             {
-                if (infoTabControl.SelectedTab?.Text == "排名" && _currentInfoMatch != null)
+                if (_currentInfoMatch == null) return;
+                string tab = infoTabControl.SelectedTab?.Text;
+                if (tab == "阵容")
+                {
+                    await LoadLineupAsync(_currentInfoMatch);
+                }
+                else if (tab == "战绩")
+                {
+                    await LoadStatsAsync(_currentInfoMatch);
+                }
+                else if (tab == "排名")
                 {
                     await LoadStandingsAsync(_currentInfoMatch);
                 }
@@ -780,8 +821,11 @@ namespace SporteryForFun
             TabPage tabStats = new TabPage("战绩") { BackColor = Color.White };
             TabPage tabRanking = new TabPage("排名") { BackColor = Color.White };
 
-            tabLineup.Controls.Add(new Label { Text = "这里显示阵容数据...", AutoSize = true, Location = new Point(20, 20), ForeColor = Color.Gray });
-            tabStats.Controls.Add(new Label { Text = "这里显示历史战绩数据...", AutoSize = true, Location = new Point(20, 20), ForeColor = Color.Gray });
+            // 阵容页：上下两块列表，分别展示主队与客队“上一场首发”（控件一次建好，加载时只刷新行）。
+            BuildLineupTab(tabLineup);
+
+            // 战绩页：顶部“近5场 / 近10场”切换，主体为主队近况 / 客队近况 / 双方交锋三块列表。
+            BuildStatsTab(tabStats);
 
             // 【新增】初始化积分榜表格
             dgvStandings = new DataGridView
@@ -1474,11 +1518,15 @@ namespace SporteryForFun
             SwitchRightPanel(infoPanel);
             lblInfoMatchTitle.Text = $"{match.HomeTeamName} VS {match.AwayTeamName}";
 
+            // 切换比赛时清空三个页签的“已加载”标识，保证停留在任一页签也会强制换成新比赛的数据。
+            dgvStandings.Tag = null;   // 清空之前的比赛标识缓存
+            _lineupLoadedKey = null;
+            _statsLoadedKey = null;
+
             // 【修改点】默认切换到“排名”页 (索引为 2)
             if (infoTabControl.SelectedIndex == 2)
             {
                 // 如果当前已经在排名页，由于点击了不同的比赛，需要强制刷新数据
-                dgvStandings.Tag = null; // 清空之前的比赛标识缓存
                 _ = LoadStandingsAsync(match); // 直接触发加载
             }
             else
@@ -1486,6 +1534,787 @@ namespace SporteryForFun
                 // 如果当前在阵容或战绩页，切换到排名页（这会自动触发 SelectedIndexChanged 事件去加载数据）
                 infoTabControl.SelectedIndex = 2;
             }
+        }
+
+        // ==================== 资讯面板：阵容 / 战绩 页签 ====================
+        // 说明：两个页签的列表都在初始化时一次性建好，加载数据时只刷新行（Rows.Clear + Add），
+        //       不增删控件，因此反复点击“阵容 / 战绩”或切换比赛都不会闪烁。
+
+        // ---------- 阵容页 ----------
+
+        /// <summary>构建“阵容”页：上下两块，分别对应主队与客队的“上一场比赛首发”。</summary>
+        private void BuildLineupTab(TabPage page)
+        {
+            var layout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                BackColor = Color.White
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 50F));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 50F));
+
+            layout.Controls.Add(BuildLineupBlock("主队", Color.Firebrick, out _lblLineupHomeTitle, out _lblLineupHomeSub, out dgvLineupHomeLeft, out dgvLineupHomeRight), 0, 0);
+            layout.Controls.Add(BuildLineupBlock("客队", Color.RoyalBlue, out _lblLineupAwayTitle, out _lblLineupAwaySub, out dgvLineupAwayLeft, out dgvLineupAwayRight), 0, 1);
+
+            page.Controls.Add(layout);
+        }
+
+        /// <summary>创建阵容页的一块：标题 + 说明行 + 左右两栏首发列表（左为该场主队，右为该场客队）。</summary>
+        private Panel BuildLineupBlock(string role, Color accent, out Label title, out Label sub, out DataGridView leftGrid, out DataGridView rightGrid)
+        {
+            var box = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
+
+            title = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 28,
+                Text = "  " + role + "上一场首发",
+                Font = UiFonts.Get("微软雅黑", 11F, FontStyle.Bold),
+                ForeColor = accent,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(8, 0, 0, 0),
+                BackColor = Color.FromArgb(248, 248, 248),
+                BorderStyle = BorderStyle.FixedSingle
+            };
+            sub = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 24,
+                Font = UiFonts.Get("微软雅黑", 9.5F),
+                ForeColor = Color.DimGray,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(8, 0, 0, 0)
+            };
+
+            leftGrid = CreateLineupGrid();
+            rightGrid = CreateLineupGrid();
+
+            var cols = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = Color.White };
+            cols.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+            cols.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+
+            var leftPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(10, 2, 6, 10) };
+            leftPanel.Controls.Add(leftGrid);
+            var rightPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(6, 2, 10, 10) };
+            rightPanel.Controls.Add(rightGrid);
+            cols.Controls.Add(leftPanel, 0, 0);
+            cols.Controls.Add(rightPanel, 1, 0);
+
+            box.Controls.Add(cols);
+            box.Controls.Add(sub);
+            box.Controls.Add(title);
+            return box;
+        }
+
+        /// <summary>阵容列表：号码 / 位置 / 球员 三列。</summary>
+        private static DataGridView CreateLineupGrid()
+        {
+            var grid = CreateInfoGrid();
+            AddInfoColumn(grid, "number", "号码", 14, DataGridViewContentAlignment.MiddleCenter);
+            AddInfoColumn(grid, "position", "位置", 22, DataGridViewContentAlignment.MiddleCenter);
+            AddInfoColumn(grid, "player", "球员", 64, DataGridViewContentAlignment.MiddleLeft);
+            return grid;
+        }
+
+        /// <summary>
+        /// 加载“阵容”页：分别取主 / 客队“最近一场已完赛比赛”的首发阵容并填入两块列表。
+        /// 同一场比赛只请求一次；请求失败时清除标识，允许再次点击重试。
+        /// </summary>
+        private async Task LoadLineupAsync(MatchModel match)
+        {
+            if (match == null || dgvLineupHomeLeft == null) return;
+            if (string.Equals(_lineupLoadedKey, match.MatchId, StringComparison.Ordinal)) return;
+            _lineupLoadedKey = match.MatchId;
+
+            if (!QiuXiaoCeExService.HasApiKey)
+            {
+                HighlightLineupBlocks("未配置球小策密钥，无法获取首发阵容");
+                return;
+            }
+
+            HighlightLineupBlocks("正在加载双方上一场首发阵容…");
+            try
+            {
+                int? homeId = await QiuXiaoCeExService.ResolveTeamIdAsync(GetTeamNameCandidates(match.HomeTeamAbbName, match.HomeTeamName));
+                int? awayId = await QiuXiaoCeExService.ResolveTeamIdAsync(GetTeamNameCandidates(match.AwayTeamAbbName, match.AwayTeamName));
+
+                var homeTask = homeId.HasValue
+                    ? QiuXiaoCeExService.GetLastLineupAsync(homeId.Value)
+                    : Task.FromResult<QiuXiaoCeLineupData>(null);
+                var awayTask = awayId.HasValue
+                    ? QiuXiaoCeExService.GetLastLineupAsync(awayId.Value)
+                    : Task.FromResult<QiuXiaoCeLineupData>(null);
+                await Task.WhenAll(homeTask, awayTask);
+
+                FillLineupBlock(_lblLineupHomeTitle, _lblLineupHomeSub, dgvLineupHomeLeft, dgvLineupHomeRight, "主队", match.HomeTeamName, homeTask.Result);
+                FillLineupBlock(_lblLineupAwayTitle, _lblLineupAwaySub, dgvLineupAwayLeft, dgvLineupAwayRight, "客队", match.AwayTeamName, awayTask.Result);
+            }
+            catch (Exception ex)
+            {
+                _lineupLoadedKey = null;   // 允许再次点击重试
+                HighlightLineupBlocks("加载阵容失败：" + ex.Message);
+            }
+        }
+
+        /// <summary>把阵容页两块列表统一置为提示状态（清空数据行，提示写在说明行）。</summary>
+        private void HighlightLineupBlocks(string hint)
+        {
+            ClearInfoGrid(dgvLineupHomeLeft); ClearInfoGrid(dgvLineupHomeRight);
+            ClearInfoGrid(dgvLineupAwayLeft); ClearInfoGrid(dgvLineupAwayRight);
+            SetSubText(_lblLineupHomeSub, hint);
+            SetSubText(_lblLineupAwaySub, hint);
+            _lblLineupHomeTitle.Text = "  主队上一场首发";
+            _lblLineupAwayTitle.Text = "  客队上一场首发";
+        }
+
+        /// <summary>把一场比赛的双发首发填入一块阵容列表（左 = 该场主队，右 = 该场客队）。</summary>
+        private void FillLineupBlock(Label title, Label sub, DataGridView leftGrid, DataGridView rightGrid, string role, string focusTeam, QiuXiaoCeLineupData data)
+        {
+            ClearInfoGrid(leftGrid);
+            ClearInfoGrid(rightGrid);
+
+            string info = data?.match_info?.match_name;
+            if (string.IsNullOrEmpty(info) && data != null)
+            {
+                string h0 = data.match_info?.home_team_name ?? data.home?.team_name ?? "";
+                string a0 = data.match_info?.away_team_name ?? data.away?.team_name ?? "";
+                if (!string.IsNullOrEmpty(h0) || !string.IsNullOrEmpty(a0)) info = h0 + " VS " + a0;
+            }
+            string date = string.IsNullOrEmpty(data?.match_info?.date) ? "" : "　（" + FormatFullDate(data.match_info.date) + "）";
+            title.Text = "  " + role + " · " + focusTeam + " 上一场首发：" + (string.IsNullOrEmpty(info) ? "（暂无对阵信息）" : info) + date;
+
+            bool hasHome = data?.home?.starters != null && data.home.starters.Count > 0;
+            bool hasAway = data?.away?.starters != null && data.away.starters.Count > 0;
+            if (!hasHome && !hasAway)
+            {
+                SetSubText(sub, "暂无上一场首发数据（该场比赛未公布阵容，或球队名未匹配成功）");
+                return;
+            }
+
+            string hn = data.match_info?.home_team_name;
+            if (string.IsNullOrEmpty(hn)) hn = data.home?.team_name;
+            if (string.IsNullOrEmpty(hn)) hn = "主队";
+            string an = data.match_info?.away_team_name;
+            if (string.IsNullOrEmpty(an)) an = data.away?.team_name;
+            if (string.IsNullOrEmpty(an)) an = "客队";
+
+            SetSubText(sub, "左：" + hn + "（阵型 " + ShowDash(data?.home?.formation) + " · 教练 " + ShowDash(data?.home?.coach) + "）　|　右：" + an + "（阵型 " + ShowDash(data?.away?.formation) + " · 教练 " + ShowDash(data?.away?.coach) + "）");
+
+            FillLineupSide(leftGrid, data.home, Color.FromArgb(255, 245, 245));
+            FillLineupSide(rightGrid, data.away, Color.FromArgb(242, 248, 255));
+        }
+
+        /// <summary>把单队首发逐行填入列表：号码 / 位置 / 球员。</summary>
+        private void FillLineupSide(DataGridView grid, QiuXiaoCeTeamLineup lineup, Color rowBack)
+        {
+            if (grid == null || lineup?.starters == null || lineup.starters.Count == 0) return;
+            grid.SuspendLayout();
+            foreach (var p in lineup.starters)
+            {
+                if (p == null) continue;
+                string num = string.IsNullOrEmpty(p.number) ? (p.shirt_number ?? "") : p.number;
+                int r = grid.Rows.Add(num, FormatPositionCn(p.position), p.name);
+                if (!rowBack.IsEmpty) grid.Rows[r].DefaultCellStyle.BackColor = rowBack;
+            }
+            grid.ClearSelection();
+            grid.ResumeLayout();
+        }
+
+        // ---------- 战绩页 ----------
+
+        /// <summary>构建“战绩”页：顶部“近5场 / 近10场”切换条，主体为上排两队近期战绩、下排双方历史交锋。</summary>
+        private void BuildStatsTab(TabPage page)
+        {
+            // 改用横向流式面板自动排布：标签按字号真实宽度占位，右侧按钮顺次排列，
+            // 避免“近期战绩场数：”在部分字体/DPI 下变宽后压住“近5场 / 近10场”。
+            var tool = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                Height = 42,
+                BackColor = Color.FromArgb(248, 248, 248),
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                AutoScroll = false,
+                Padding = new Padding(12, 7, 0, 0)
+            };
+            var lbl = new Label
+            {
+                Text = "近期战绩场数：",
+                AutoSize = true,
+                Font = UiFonts.Get("微软雅黑", 10F),
+                ForeColor = Color.DimGray,
+                Margin = new Padding(0, 5, 16, 0),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            _btnStatsLast5 = CreateStatsLimitButton("近5场", Point.Empty);
+            _btnStatsLast5.Margin = new Padding(0, 0, 8, 0);
+            _btnStatsLast10 = CreateStatsLimitButton("近10场", Point.Empty);
+            _btnStatsLast10.Margin = new Padding(0, 0, 0, 0);
+            _btnStatsLast5.Click += (s, e) => ApplyStatsLimit(5);
+            _btnStatsLast10.Click += (s, e) => ApplyStatsLimit(10);
+            tool.Controls.Add(lbl);
+            tool.Controls.Add(_btnStatsLast5);
+            tool.Controls.Add(_btnStatsLast10);
+
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Color.White };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 34F));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 34F));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 32F));
+
+            layout.Controls.Add(BuildStatsBlock("主队近期战绩", Color.Firebrick, true, out _lblFormHomeTitle, out _lblFormHomeSub, out dgvFormHome), 0, 0);
+            layout.Controls.Add(BuildStatsBlock("客队近期战绩", Color.RoyalBlue, true, out _lblFormAwayTitle, out _lblFormAwaySub, out dgvFormAway), 0, 1);
+            layout.Controls.Add(BuildStatsBlock("双方历史交锋（最近 5 次）", Color.FromArgb(60, 60, 60), false, out _lblH2HTitle, out _lblH2HSub, out dgvH2H), 0, 2);
+
+            page.Controls.Add(layout);
+            page.Controls.Add(tool);
+
+            SetStatsLimitButtons();
+        }
+
+        /// <summary>创建战绩页的一块：标题 + 汇总行 + 逐场战绩列表。</summary>
+        private Panel BuildStatsBlock(string caption, Color accent, bool withResult, out Label title, out Label sub, out DataGridView grid)
+        {
+            var box = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
+
+            title = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 28,
+                Text = "  " + caption,
+                Font = UiFonts.Get("微软雅黑", 11F, FontStyle.Bold),
+                ForeColor = accent,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(8, 0, 0, 0),
+                BackColor = Color.FromArgb(248, 248, 248),
+                BorderStyle = BorderStyle.FixedSingle
+            };
+            sub = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 24,
+                Font = UiFonts.Get("微软雅黑", 9.5F),
+                ForeColor = Color.DimGray,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(8, 0, 0, 0)
+            };
+
+            grid = withResult ? CreateFormGrid() : CreateH2HGrid();
+
+            box.Controls.Add(grid);
+            box.Controls.Add(sub);
+            box.Controls.Add(title);
+            return box;
+        }
+
+        /// <summary>近期战绩列表：结果 / 日期 / 赛事 / 主队 / 比分 / 客队。</summary>
+        private static DataGridView CreateFormGrid()
+        {
+            var grid = CreateInfoGrid();
+            AddInfoColumn(grid, "result", "结果", 9, DataGridViewContentAlignment.MiddleCenter);
+            AddInfoColumn(grid, "date", "日期", 19, DataGridViewContentAlignment.MiddleCenter);
+            AddInfoColumn(grid, "league", "赛事", 16, DataGridViewContentAlignment.MiddleCenter);
+            AddInfoColumn(grid, "home", "主队", 24, DataGridViewContentAlignment.MiddleRight);
+            AddInfoColumn(grid, "score", "比分", 12, DataGridViewContentAlignment.MiddleCenter);
+            AddInfoColumn(grid, "away", "客队", 24, DataGridViewContentAlignment.MiddleLeft);
+            return grid;
+        }
+
+        /// <summary>历史交锋列表：日期 / 赛事 / 主队 / 比分 / 客队。</summary>
+        private static DataGridView CreateH2HGrid()
+        {
+            var grid = CreateInfoGrid();
+            AddInfoColumn(grid, "date", "日期", 20, DataGridViewContentAlignment.MiddleCenter);
+            AddInfoColumn(grid, "league", "赛事", 16, DataGridViewContentAlignment.MiddleCenter);
+            AddInfoColumn(grid, "home", "主队", 26, DataGridViewContentAlignment.MiddleRight);
+            AddInfoColumn(grid, "score", "比分", 14, DataGridViewContentAlignment.MiddleCenter);
+            AddInfoColumn(grid, "away", "客队", 26, DataGridViewContentAlignment.MiddleLeft);
+            return grid;
+        }
+
+        /// <summary>创建“近N场”切换按钮。</summary>
+        private static Button CreateStatsLimitButton(string text, Point location)
+        {
+            var btn = new Button
+            {
+                Text = text,
+                Location = location,
+                Size = new Size(72, 28),
+                FlatStyle = FlatStyle.Flat,
+                Font = UiFonts.Get("微软雅黑", 9.5F),
+                Cursor = Cursors.Hand,
+                BackColor = Color.White
+            };
+            btn.FlatAppearance.BorderColor = Color.LightGray;
+            return btn;
+        }
+
+        /// <summary>切换战绩场数（5 / 10），并按新档重新拉取。</summary>
+        private void ApplyStatsLimit(int limit)
+        {
+            if (_statsLimit == limit) return;
+            _statsLimit = limit;
+            SetStatsLimitButtons();
+            _statsLoadedKey = null;
+            if (_currentInfoMatch != null) _ = LoadStatsAsync(_currentInfoMatch);
+        }
+
+        /// <summary>刷新“近5场 / 近10场”按钮的选中外观。</summary>
+        private void SetStatsLimitButtons()
+        {
+            if (_btnStatsLast5 == null || _btnStatsLast10 == null) return;
+            bool is5 = _statsLimit == 5;
+            Color onBack = Color.FromArgb(0, 102, 204);
+            _btnStatsLast5.BackColor = is5 ? onBack : Color.White;
+            _btnStatsLast5.ForeColor = is5 ? Color.White : Color.Black;
+            _btnStatsLast10.BackColor = is5 ? Color.White : onBack;
+            _btnStatsLast10.ForeColor = is5 ? Color.Black : Color.White;
+        }
+
+        /// <summary>
+        /// 加载“战绩”页：两支球队近期战绩（场数由顶部按钮决定，5 或 10）+ 两队最近 5 次交锋。
+        /// 同一场比赛 + 同一场数只请求一次；请求失败清除标识，允许再次点击重试。
+        /// </summary>
+        private async Task LoadStatsAsync(MatchModel match)
+        {
+            if (match == null || dgvFormHome == null) return;
+            string key = match.MatchId + "_" + _statsLimit;
+            if (string.Equals(_statsLoadedKey, key, StringComparison.Ordinal)) return;
+            _statsLoadedKey = key;
+
+            _lblFormHomeTitle.Text = "  " + match.HomeTeamName + " · 近" + _statsLimit + "场";
+            _lblFormAwayTitle.Text = "  " + match.AwayTeamName + " · 近" + _statsLimit + "场";
+            _lblH2HTitle.Text = "  双方历史交锋（最近 5 次）";
+
+            if (!QiuXiaoCeExService.HasApiKey)
+            {
+                HighlightStatsBlocks("未配置球小策密钥，无法获取战绩数据");
+                return;
+            }
+
+            HighlightStatsBlocks("正在加载战绩…");
+            try
+            {
+                int? homeId = await QiuXiaoCeExService.ResolveTeamIdAsync(GetTeamNameCandidates(match.HomeTeamAbbName, match.HomeTeamName));
+                int? awayId = await QiuXiaoCeExService.ResolveTeamIdAsync(GetTeamNameCandidates(match.AwayTeamAbbName, match.AwayTeamName));
+
+                var homeTask = homeId.HasValue
+                    ? QiuXiaoCeExService.GetTeamFormAsync(homeId.Value, _statsLimit)
+                    : Task.FromResult<QiuXiaoCeFormData>(null);
+                var awayTask = awayId.HasValue
+                    ? QiuXiaoCeExService.GetTeamFormAsync(awayId.Value, _statsLimit)
+                    : Task.FromResult<QiuXiaoCeFormData>(null);
+                var h2hTask = (homeId.HasValue && awayId.HasValue)
+                    ? QiuXiaoCeExService.GetH2HAsync(homeId.Value, awayId.Value)
+                    : Task.FromResult<QiuXiaoCeH2HData>(null);
+                await Task.WhenAll(homeTask, awayTask, h2hTask);
+
+                FillFormBlock(_lblFormHomeSub, dgvFormHome, homeTask.Result, _statsLimit, match.HomeTeamAbbName, match.HomeTeamName);
+                FillFormBlock(_lblFormAwaySub, dgvFormAway, awayTask.Result, _statsLimit, match.AwayTeamAbbName, match.AwayTeamName);
+                await FillH2HBlockAsync(_lblH2HSub, dgvH2H, h2hTask.Result, match.HomeTeamName, match.AwayTeamName, homeId, awayId);
+            }
+            catch (Exception ex)
+            {
+                _statsLoadedKey = null;   // 允许再次点击重试
+                HighlightStatsBlocks("加载战绩失败：" + ex.Message);
+            }
+        }
+
+        /// <summary>把战绩页三块列表统一置为提示状态。</summary>
+        private void HighlightStatsBlocks(string hint)
+        {
+            ClearInfoGrid(dgvFormHome); ClearInfoGrid(dgvFormAway); ClearInfoGrid(dgvH2H);
+            SetSubText(_lblFormHomeSub, hint);
+            SetSubText(_lblFormAwaySub, hint);
+            SetSubText(_lblH2HSub, hint);
+        }
+
+        /// <summary>把某队近期战绩逐场填入列表，并按“本队视角”标注胜平负。</summary>
+        private void FillFormBlock(Label sub, DataGridView grid, QiuXiaoCeFormData form, int limit, string abb, string full)
+        {
+            ClearInfoGrid(grid);
+
+            if (form == null || form.matches == null || form.matches.Count == 0)
+            {
+                SetSubText(sub, "暂无数据：接口未返回该队近期战绩（可能球队名未匹配成功）");
+                return;
+            }
+
+            int shown = Math.Min(limit, form.matches.Count);
+            string summary = "";
+            if (form.summary != null)
+                summary = "近 " + shown + " 场：" + form.summary.wins + " 胜 " + form.summary.draws + " 平 " + form.summary.losses + " 负";
+            SetSubText(sub, summary);
+
+            grid.SuspendLayout();
+            int n = 0;
+            foreach (var m in form.matches)
+            {
+                if (n >= limit) break;
+                n++;
+                AddFormRow(grid, m, abb, full);
+            }
+            grid.ClearSelection();
+            grid.ResumeLayout();
+        }
+
+        /// <summary>写入一行近期战绩；结果列按本队视角标注，两队队名按本场比分着色（胜红 / 负绿 / 平浅蓝），并加粗本队所在一侧。</summary>
+        private void AddFormRow(DataGridView grid, QiuXiaoCeFormMatch m, string abb, string full)
+        {
+            bool isHome = MatchDataService.IsTeamNameMatch(m.home_team, abb) || MatchDataService.IsTeamNameMatch(m.home_team, full);
+            bool isAway = MatchDataService.IsTeamNameMatch(m.away_team, abb) || MatchDataService.IsTeamNameMatch(m.away_team, full);
+
+            int hs, aw;
+            // 两次 TryParse 必须都执行，不能写成 A && B：&& 短路会让 aw 在 hs 解析失败时未被赋值（CS0165）。
+            bool hasHomeScore = int.TryParse(m.home_score, out hs);
+            bool hasAwayScore = int.TryParse(m.away_score, out aw);
+            bool hasScore = hasHomeScore && hasAwayScore;
+
+            // 结果列：本队视角的胜平负，配色与队名保持一致。
+            string result = "";
+            Color resultColor = Color.DimGray;
+            if (hasScore && (isHome || isAway))
+            {
+                int mine = isHome ? hs : aw;
+                int other = isHome ? aw : hs;
+                if (mine > other) { result = "胜"; resultColor = ResultWinColor; }
+                else if (mine == other) { result = "平"; resultColor = ResultDrawColor; }
+                else { result = "负"; resultColor = ResultLoseColor; }
+            }
+
+            // 近期战绩只给当前查询的本队队名按结果着色（胜红/负绿/平浅蓝），
+            // 对手队名保持默认深灰，不再随胜负变色。
+            Color homeNameColor = Color.FromArgb(60, 60, 60);
+            Color awayNameColor = Color.FromArgb(60, 60, 60);
+            if (hasScore && (isHome || isAway))
+            {
+                if (isHome) homeNameColor = resultColor;
+                if (isAway) awayNameColor = resultColor;
+            }
+
+            int r = grid.Rows.Add(result, FormatFullDate(m.date), m.league ?? "", m.home_team ?? "", FormatScore(m), m.away_team ?? "");
+            var row = grid.Rows[r];
+            row.Cells[0].Style.ForeColor = resultColor;
+            row.Cells[0].Style.Font = _boldFont;
+            row.Cells[3].Style.ForeColor = homeNameColor;
+            row.Cells[5].Style.ForeColor = awayNameColor;
+            row.Cells[4].Style.ForeColor = Color.FromArgb(50, 50, 50);
+            row.Cells[4].Style.Font = _boldFont;
+            if (isHome) row.Cells[3].Style.Font = _boldFont;
+            if (isAway) row.Cells[5].Style.Font = _boldFont;
+        }
+
+        /// <summary>把两队历史交锋（固定最近 5 次）逐场填入列表，并给出胜平负汇总。</summary>
+        private async Task FillH2HBlockAsync(Label sub, DataGridView grid, QiuXiaoCeH2HData h2h,
+            string homeName, string awayName, int? homeId, int? awayId)
+        {
+            ClearInfoGrid(grid);
+
+            // 先让 UI 把“正在加载…”画出来，再开始填充列表。
+            await Task.Yield();
+
+            if (h2h == null || h2h.matches == null || h2h.matches.Count == 0)
+            {
+                SetSubText(sub, "暂无数据：接口未返回两队历史交锋记录（可能球队名未匹配成功）");
+                return;
+            }
+
+            // 阵营识别名集合：竞彩名（简称/全称） + 本地“球队匹配”里配置的别名。
+            // 关键修复：竞彩名“曼彻斯特联”与接口逐场名“曼联”既不相等也不互相包含，仅靠包含匹配会全部漏识别。
+            // 这里不依赖任何外部反查接口（服务层无需额外方法）：先由 LearnH2HTeamNames 扫一遍逐场记录，
+            // 把“只认出一侧”的行里另一侧的名字学到对应阵营（交锋必然只在这两队之间进行），再正式统计。
+            var homeCandList = new List<string>(GetTeamNameCandidates(homeName, homeName));
+            var awayCandList = new List<string>(GetTeamNameCandidates(awayName, awayName));
+            LearnH2HTeamNames(h2h, homeCandList, awayCandList);
+            string[] homeCands = homeCandList.ToArray();
+            string[] awayCands = awayCandList.ToArray();
+
+            int homeWins = 0, draws = 0, awayWins = 0;
+
+            grid.SuspendLayout();
+            int shownCount = 0;
+            foreach (var m in h2h.matches)
+            {
+                if (shownCount >= 5) break;
+                shownCount++;
+
+                // 交锋逐场同样按该场比分给两队队名着色：胜红 / 负绿 / 平浅蓝。
+                int hs, aw;
+                // 同上：拆成两次独立解析，确保 aw 一定被赋值。
+                bool hasHomeScore = int.TryParse(m.home_score, out hs);
+                bool hasAwayScore = int.TryParse(m.away_score, out aw);
+                bool hasScore = hasHomeScore && hasAwayScore;
+                Color homeNameColor = Color.FromArgb(60, 60, 60);
+                Color awayNameColor = Color.FromArgb(60, 60, 60);
+                if (hasScore)
+                {
+                    if (hs > aw) { homeNameColor = ResultWinColor; awayNameColor = ResultLoseColor; }
+                    else if (hs < aw) { homeNameColor = ResultLoseColor; awayNameColor = ResultWinColor; }
+                    else { homeNameColor = ResultDrawColor; awayNameColor = ResultDrawColor; }
+                }
+
+                // 按本场主/客队名归属到“主队方 / 客队方”，再据比分累计胜平负。
+                if (hasScore)
+                {
+                    int sideOfRowHome = SideOfTeam(m.home_team, homeCands, awayCands); // 1=主队方 2=客队方 0=未识别
+                    int sideOfRowAway = SideOfTeam(m.away_team, homeCands, awayCands);
+
+                    // 互补推断：交锋只可能在这两队之间进行，只认出一方时，另一方必然属于对面阵营。
+                    if (sideOfRowHome == 0 && sideOfRowAway == 1) sideOfRowHome = 2;
+                    else if (sideOfRowHome == 0 && sideOfRowAway == 2) sideOfRowHome = 1;
+                    if (sideOfRowAway == 0 && sideOfRowHome == 1) sideOfRowAway = 2;
+                    else if (sideOfRowAway == 0 && sideOfRowHome == 2) sideOfRowAway = 1;
+
+                    if (sideOfRowHome != 0 && sideOfRowAway != 0 && sideOfRowHome != sideOfRowAway)
+                    {
+                        if (hs == aw)
+                        {
+                            draws++;
+                        }
+                        else
+                        {
+                            // 取胜的那一方所在的阵营。
+                            int winnerSide = hs > aw ? sideOfRowHome : sideOfRowAway;
+                            if (winnerSide == 1) homeWins++;
+                            else awayWins++;
+                        }
+                    }
+                }
+
+                int r = grid.Rows.Add(FormatFullDate(m.date), m.league ?? "", m.home_team ?? "", FormatScore(m), m.away_team ?? "");
+                grid.Rows[r].Cells[2].Style.ForeColor = homeNameColor;
+                grid.Rows[r].Cells[4].Style.ForeColor = awayNameColor;
+                grid.Rows[r].Cells[3].Style.ForeColor = Color.FromArgb(50, 50, 50);
+                grid.Rows[r].Cells[3].Style.Font = _boldFont;
+            }
+            grid.ClearSelection();
+            grid.ResumeLayout();
+
+            // 汇总口径与列表实际展示的场次数一致（最近 5 场，不足 5 场则按实际）。
+            SetSubText(sub, homeName + " " + homeWins + " 胜 · 平 " + draws + " · " + awayName + " " + awayWins
+                + " 胜（共 " + shownCount + " 场）");
+        }
+
+        /// <summary>
+        /// 从交锋逐场记录里“学习”两队名并补进候选集合：交锋必然发生在这两队之间，
+        /// 某一行只要有一侧能被现有候选名认出，另一侧的名字就属于对面阵营（如“曼联”归到“曼彻斯特联”）。
+        /// 纯本地推断，不依赖任何外部接口，因此服务层无需额外方法即可完成阵营归属。
+        /// </summary>
+        private static void LearnH2HTeamNames(QiuXiaoCeH2HData h2h, List<string> homeCands, List<string> awayCands)
+        {
+            if (h2h == null || h2h.matches == null || homeCands == null || awayCands == null) return;
+
+            int scanned = 0;
+            foreach (var m in h2h.matches)
+            {
+                if (scanned >= 5) break;
+                scanned++;
+
+                string[] hsArr = homeCands.ToArray();
+                string[] asArr = awayCands.ToArray();
+                int sideHome = SideOfTeam(m.home_team, hsArr, asArr);   // 1=主队方 2=客队方 0=未识别
+                int sideAway = SideOfTeam(m.away_team, hsArr, asArr);
+
+                // 互补推断：只认出一方时，另一方必然属于对面阵营。
+                if (sideHome == 0 && sideAway == 1) sideHome = 2;
+                else if (sideHome == 0 && sideAway == 2) sideHome = 1;
+                if (sideAway == 0 && sideHome == 1) sideAway = 2;
+                else if (sideAway == 0 && sideHome == 2) sideAway = 1;
+
+                if (sideHome == 0 || sideAway == 0 || sideHome == sideAway) continue;
+
+                // 把该行里“原先认不出、但阵营已确定”的队名学到对应阵营，供后续行使用。
+                if (!string.IsNullOrWhiteSpace(m.home_team) && !TeamNameMatches(m.home_team, sideHome == 1 ? hsArr : asArr))
+                    AddUnique(sideHome == 1 ? homeCands : awayCands, m.home_team);
+                if (!string.IsNullOrWhiteSpace(m.away_team) && !TeamNameMatches(m.away_team, sideAway == 1 ? hsArr : asArr))
+                    AddUnique(sideAway == 1 ? homeCands : awayCands, m.away_team);
+            }
+        }
+
+        /// <summary>
+        /// 判断交锋逐场里的某个队名属于主队方(1)还是客队方(2)，都不匹配返回 0。
+        /// 先做候选名精确匹配，再做归一化后的包含匹配，兼容“马竞/马德里竞技”这类简称。
+        /// </summary>
+        private static int SideOfTeam(string team, string[] homeCands, string[] awayCands)
+        {
+            if (string.IsNullOrWhiteSpace(team)) return 0;
+            if (TeamNameMatches(team, homeCands)) return 1;
+            if (TeamNameMatches(team, awayCands)) return 2;
+            return 0;
+        }
+
+        /// <summary>队名与候选集合是否为同一队：去空白/标点后相等，或短名（≥2字）被另一方包含。</summary>
+        private static bool TeamNameMatches(string team, string[] candidates)
+        {
+            if (string.IsNullOrWhiteSpace(team) || candidates == null) return false;
+            string t = NormalizeTeamName(team);
+            if (t.Length < 2) return false;
+            foreach (var c in candidates)
+            {
+                if (string.IsNullOrWhiteSpace(c)) continue;
+                string cc = NormalizeTeamName(c);
+                if (cc.Length < 2) continue;
+                if (t == cc) return true;
+                if (t.Contains(cc) || cc.Contains(t)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>队名归一化：去除空白与常见标点、统一小写，便于“维戈塞尔塔/塞尔塔”等包含匹配。</summary>
+        private static string NormalizeTeamName(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            var sb = new System.Text.StringBuilder(s.Length);
+            foreach (char ch in s)
+            {
+                if (char.IsWhiteSpace(ch)) continue;
+                // 去掉空格及常见队名连接标点，保留中英文与数字。
+                if (ch == '-' || ch == '·' || ch == '.' || ch == '(' || ch == ')' || ch == '（' || ch == '）') continue;
+                sb.Append(char.ToLowerInvariant(ch));
+            }
+            return sb.ToString();
+        }
+
+        // ---------- 通用小工具 ----------
+
+        /// <summary>创建资讯页表格：白底、灰表头、只读、禁用排序、整行选中。</summary>
+        private static DataGridView CreateInfoGrid()
+        {
+            var grid = new DataGridView
+            {
+                Dock = DockStyle.Fill,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                AllowUserToResizeRows = false,
+                ReadOnly = true,
+                RowHeadersVisible = false,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                MultiSelect = false,
+                BackgroundColor = Color.White,
+                BorderStyle = BorderStyle.None,
+                Font = UiFonts.Get("微软雅黑", 10F),
+                ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
+                ColumnHeadersHeight = 30,
+                RowTemplate = { Height = 28 },
+                EnableHeadersVisualStyles = false,
+                ScrollBars = ScrollBars.Vertical
+            };
+            grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(245, 245, 245);
+            grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Color.FromArgb(245, 245, 245);
+            grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.FromArgb(60, 60, 60);
+            grid.ColumnHeadersDefaultCellStyle.Font = UiFonts.Get("微软雅黑", 10F, FontStyle.Bold);
+            grid.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(245, 245, 245);
+            grid.DefaultCellStyle.SelectionForeColor = Color.Black;
+            return grid;
+        }
+
+        /// <summary>给资讯表格加一列（宽度用 FillWeight 比例，禁用排序）。</summary>
+        private static void AddInfoColumn(DataGridView grid, string name, string header, int weight, DataGridViewContentAlignment align)
+        {
+            var col = new DataGridViewTextBoxColumn();
+            col.Name = name;
+            col.HeaderText = header;
+            col.FillWeight = weight;
+            col.SortMode = DataGridViewColumnSortMode.NotSortable;
+            col.DefaultCellStyle.Alignment = align;
+            grid.Columns.Add(col);
+        }
+
+        /// <summary>清空表格数据行并取消选中。</summary>
+        private static void ClearInfoGrid(DataGridView grid)
+        {
+            if (grid == null) return;
+            grid.Rows.Clear();
+            grid.ClearSelection();
+        }
+
+        /// <summary>把提示文字写到区块说明行。</summary>
+        private static void SetSubText(Label sub, string text)
+        {
+            if (sub != null) sub.Text = "  " + (text ?? "");
+        }
+
+        /// <summary>空值显示为“—”。</summary>
+        private static string ShowDash(string s)
+        {
+            return string.IsNullOrWhiteSpace(s) ? "—" : s;
+        }
+
+        /// <summary>位置缩写转中文（GK / DF / MF / FW）。</summary>
+        private static string FormatPositionCn(string position)
+        {
+            if (string.IsNullOrWhiteSpace(position)) return "—";
+            string p = position.Trim().ToUpperInvariant();
+            if (p == "GK" || p == "G" || p == "GOALKEEPER") return "门将";
+            if (p == "DF" || p == "D" || p == "DEFENDER") return "后卫";
+            if (p == "MF" || p == "M" || p == "MIDFIELDER") return "中场";
+            if (p == "FW" || p == "F" || p == "ST" || p == "FORWARD") return "前锋";
+            return position;
+        }
+
+        /// <summary>比分文本：主客比分齐全时显示“主-客”，否则显示 VS。</summary>
+        private static string FormatScore(QiuXiaoCeFormMatch m)
+        {
+            if (string.IsNullOrEmpty(m.home_score) || string.IsNullOrEmpty(m.away_score)) return "VS";
+            return m.home_score + "-" + m.away_score;
+        }
+
+        /// <summary>日期统一按“年-月-日”显示，兼容 “2025-12-13T20:00”“2025/12/13”“2025-12-13 20:00” 等写法。</summary>
+        private static string FormatFullDate(string d)
+        {
+            if (string.IsNullOrWhiteSpace(d)) return "";
+            string s = d.Trim();
+            int t = s.IndexOf('T');
+            if (t > 0) s = s.Substring(0, t);
+            int sp = s.IndexOf(' ');
+            if (sp > 0) s = s.Substring(0, sp);
+            System.DateTime dt;
+            if (System.DateTime.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out dt))
+                return dt.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            return s.Replace("/", "-");
+        }
+
+        /// <summary>比赛时间按“年-月-日 周X”显示（用于“分析”提示词里的 [比赛时间]）。</summary>
+        private static string FormatMatchDateCn(string ymd)
+        {
+            if (string.IsNullOrWhiteSpace(ymd)) return "";
+            System.DateTime dt;
+            if (!System.DateTime.TryParse(ymd.Trim(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out dt))
+                return ymd.Trim();
+            string[] weekDays = { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
+            return dt.ToString("yyyy年MM月dd日", System.Globalization.CultureInfo.InvariantCulture) + " " + weekDays[(int)dt.DayOfWeek];
+        }
+
+        /// <summary>汇总可用于匹配的球队名称：简称 / 全称 + “球队匹配”里配置的别名。</summary>
+        private string[] GetTeamNameCandidates(string abb, string full)
+        {
+            var list = new List<string>();
+            AddUnique(list, abb);
+            AddUnique(list, full);
+
+            foreach (var key in new[] { full, abb })
+            {
+                if (string.IsNullOrWhiteSpace(key)) continue;
+                List<string> aliases;
+                if (_teamAliasCache.TryGetValue(key.Trim(), out aliases) && aliases != null)
+                {
+                    foreach (var a in aliases) AddUnique(list, a);
+                }
+            }
+            return list.ToArray();
+        }
+
+        /// <summary>去空白后加入候选名，已存在则跳过。</summary>
+        private static void AddUnique(List<string> list, string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return;
+            string v = value.Trim();
+            if (!list.Contains(v)) list.Add(v);
         }
 
         #endregion
@@ -4544,7 +5373,7 @@ namespace SporteryForFun
                         var groupMatches = group.Matches;
                         string weekDayStr = weekDays[(int)group.WeekDay];
                         string dateStr = group.Date.HasValue
-                            ? $"{group.Date.Value.Month}-{group.Date.Value.Day} {weekDayStr}"
+                            ? $"{group.Date.Value:yyyy-MM-dd} {weekDayStr}"
                             : $"未知日期 {weekDayStr}";
 
                         if (!isFirstGroup)
@@ -4862,7 +5691,7 @@ namespace SporteryForFun
                 string template = string.IsNullOrEmpty(GetPromptTemplate().TemplateText) ? DefaultPromptTemplate : GetPromptTemplate().TemplateText;
 
                 // ================= 2. 准备替换的参数 =================
-                string dateStr = AiWebPlatform.GetChineseDate(match.MatchDate); // 格式如：12月04日 周五
+                string dateStr = FormatMatchDateCn(match.MatchDate); // 格式如：2025年12月04日 周五
 
                 // ================= 3. 执行参数替换 =================
                 // 使用链式 Replace，将大括号内的占位符替换为真实数据
