@@ -109,6 +109,18 @@ namespace SporteryForFun
         private Button btnCancelRecord;
         // “删除”按钮：删除当前记录。
         private Button btnDeleteRecord;
+        // 【新增】明细顶部的“上一条 / 下一条”导航按钮：按列表顺序切换选号记录（其明细数据或票据）。
+        private Button _btnPrevRecord;
+        private Button _btnNextRecord;
+        // 【新增】明细顶部右侧按钮条容器：内部按钮用绝对坐标定位（见 LayoutDetailButtons），
+        // 位置不再依赖控件的添加顺序与 z-order，稳定保证“◀ 上一条 / ▶ 下一条”紧贴“修改”按钮左侧且左右不颠倒。
+        private Panel _pnlDetailButtons;
+        // 【新增】卡片流当前绑定的记录 Id（-1 表示内容已过期）：
+        // “票据”视图下切换记录时不重建明细卡片，待用户取消勾选“票据”回到明细视图时再按需补建。
+        private long _cardsBoundRecordId = -1;
+        // 【新增】明细顶部按钮的鼠标悬浮提示组件：
+        // 必须由字段长期持有引用，若只在方法内 new 而被回收，ToolTip 会直接失效（提示不再弹出）。
+        private ToolTip _detailButtonToolTip;
         // 明细顶部汇总栏（花费、理论最高奖、中奖情况、过关方式，以及“正式”复选框）。
         private Panel recordDetailSummaryPanel;
         // 明细中的比赛卡片容器。
@@ -143,6 +155,8 @@ namespace SporteryForFun
         private PictureBox _ticketPictureBox;
         // 上一张 / 下一张导航按钮。
         private Button _btnPrevTicket, _btnNextTicket;
+        // 【新增】票据编辑工具条提示行里的 “ticket” 链接（点击打开 ticket 目录并定位当前图片）。
+        private LinkLabel _lnkTicketFolder;
         // 票据翻页指示（如 1/3）。
         private Label _lblTicketIndex;
         // “暂无票据”占位提示。
@@ -159,12 +173,19 @@ namespace SporteryForFun
         private readonly List<Image> _ticketEditImages = new List<Image>();
         // 与 _ticketEditImages 一一对应：true=本次新粘贴、尚未入库的图片；false=已保存票据的图片。
         private readonly List<bool> _ticketEditIsNew = new List<bool>();
+        // 【新增】与 _ticketEditImages 一一对应：已保存票据的文件相对路径（ticket/xxx.jpg）；
+        // 本次新粘贴、尚未落盘的图片为 null —— 供提示行上的 ticket 链接定位当前图片使用。
+        private readonly List<string> _ticketEditPaths = new List<string>();
         // 票据编辑态当前查看的图片下标。
         private int _ticketEditIndex = -1;
         // 是否正在用代码切换“票据”复选框，用于抑制其 CheckedChanged 事件。
         private bool _suppressTicketCheckChanged = false;
         // 票据图片保存的子目录名（位于可执行程序同目录下）。
         private const string TicketFolderName = "ticket";
+        // 票据图片 JPEG 编码质量（0-100）：85 兼顾体积与文字清晰度，想更小可下调到 75。
+        private const long TicketJpegQuality = 85;
+        // 票据图片最长边像素上限：超过则等比缩小，用于压制手机整屏截图/拍照的超大尺寸。
+        private const int TicketMaxEdge = 2400;
         // 计算器窗体单例：已打开时重复点击只前置激活，避免弹出多个实例。
         private CalculatorForm _calculatorForm;
         // ------ 右侧明细：后台自动获取比分（仅“进行中”的记录，每 1 分钟一次）------
@@ -1020,37 +1041,79 @@ namespace SporteryForFun
             btnDetailBack.FlatAppearance.BorderSize = 0;
             btnDetailBack.Click += (s, e) => SwitchRightPanel(webView);
 
-            lblRecordDetailTitle = new Label { Text = "选号记录明细", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold) };
+            lblRecordDetailTitle = new Label { Text = "选号记录", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold) };
 
-            btnEditRecord = new Button { Text = "修改", Dock = DockStyle.Right, Width = 70, FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.Black, BackColor = Color.Transparent, Cursor = Cursors.Hand };
+            btnEditRecord = new Button { Text = "修改", Size = new Size(70, DetailButtonHeight), FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.Black, BackColor = Color.Transparent, Cursor = Cursors.Hand };
             btnEditRecord.FlatAppearance.BorderColor = Color.LightGray;
             btnEditRecord.Click += BtnEditRecord_Click;
+            btnEditRecord.VisibleChanged += (s, e) => LayoutDetailButtons();
 
             // 【新增】“编辑票据”按钮：查看态可见，进入票据粘贴/保存/删除编辑态。
-            _btnEditTicket = new Button { Text = "编辑票据", Dock = DockStyle.Right, Width = 80, FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.Black, BackColor = Color.Transparent, Cursor = Cursors.Hand };
+            _btnEditTicket = new Button { Text = "编辑票据", Size = new Size(80, DetailButtonHeight), FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.Black, BackColor = Color.Transparent, Cursor = Cursors.Hand };
             _btnEditTicket.FlatAppearance.BorderColor = Color.LightGray;
             _btnEditTicket.Click += BtnEditTicket_Click;
+            _btnEditTicket.VisibleChanged += (s, e) => LayoutDetailButtons();
 
-            btnSaveRecord = new Button { Text = "保存", Dock = DockStyle.Right, Width = 70, FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.White, BackColor = Color.Blue, Cursor = Cursors.Hand, Visible = false };
+            btnSaveRecord = new Button { Text = "保存", Size = new Size(70, DetailButtonHeight), FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.White, BackColor = Color.Blue, Cursor = Cursors.Hand, Visible = false };
             btnSaveRecord.FlatAppearance.BorderColor = Color.LightGray;
             btnSaveRecord.Click += BtnSaveRecord_Click;
+            btnSaveRecord.VisibleChanged += (s, e) => LayoutDetailButtons();
 
-            btnCancelRecord = new Button { Text = "取消", Dock = DockStyle.Right, Width = 70, FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.Black, BackColor = Color.Transparent, Cursor = Cursors.Hand, Visible = false };
+            btnCancelRecord = new Button { Text = "取消", Size = new Size(70, DetailButtonHeight), FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.Black, BackColor = Color.Transparent, Cursor = Cursors.Hand, Visible = false };
             btnCancelRecord.FlatAppearance.BorderColor = Color.LightGray;
             btnCancelRecord.Click += BtnCancelRecord_Click;
+            btnCancelRecord.VisibleChanged += (s, e) => LayoutDetailButtons();
 
-            btnDeleteRecord = new Button { Text = "删除", Dock = DockStyle.Right, Width = 70, FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.White, BackColor = Color.Firebrick, Cursor = Cursors.Hand };
+            btnDeleteRecord = new Button { Text = "删除", Size = new Size(70, DetailButtonHeight), FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 10F), ForeColor = Color.White, BackColor = Color.Firebrick, Cursor = Cursors.Hand };
             btnDeleteRecord.FlatAppearance.BorderSize = 0;
             btnDeleteRecord.Click += BtnDeleteRecord_Click;
+            btnDeleteRecord.VisibleChanged += (s, e) => LayoutDetailButtons();
+
+            // 【修改】“上一条 / 下一条”导航按钮：浏览上一条 / 下一条选号记录（其明细数据或票据图片）。
+            // 只放方向图标、宽度略窄；相对位置由 LayoutDetailButtons 统一排定，
+            // 固定排在“修改”按钮之前（左侧），且始终是“◀ 在左、▶ 在右”。
+            _btnPrevRecord = new Button { Text = "◀", Size = new Size(38, DetailButtonHeight), FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 10F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.White, Cursor = Cursors.Hand, Enabled = false };
+            _btnPrevRecord.FlatAppearance.BorderColor = Color.LightGray;
+            _btnPrevRecord.Click += (s, e) => NavigateRecord(-1);
+
+            _btnNextRecord = new Button { Text = "▶", Size = new Size(38, DetailButtonHeight), FlatStyle = FlatStyle.Flat, Font = UiFonts.Get("微软雅黑", 10F, FontStyle.Bold), ForeColor = Color.Black, BackColor = Color.White, Cursor = Cursors.Hand, Enabled = false };
+            _btnNextRecord.FlatAppearance.BorderColor = Color.LightGray;
+            _btnNextRecord.Click += (s, e) => NavigateRecord(1);
+
+            // 【修改】右侧按钮放入一个固定宽度的按钮条容器，容器内部由 LayoutDetailButtons 用绝对坐标排布：
+            // 从左到右固定为“◀ → ▶ → 修改 → 保存 / 取消 → 编辑票据 → 删除”，且按钮之间紧贴、不留空隙。
+            // 位置与 Controls.Add 的先后无关，因此不会再出现两个箭头左右颠倒、或跑到“修改”按钮右侧的问题。
+            _pnlDetailButtons = new Panel { Dock = DockStyle.Right, Width = 0, BackColor = Color.Transparent };
+            _pnlDetailButtons.Controls.Add(btnDeleteRecord);
+            _pnlDetailButtons.Controls.Add(btnCancelRecord);
+            _pnlDetailButtons.Controls.Add(btnSaveRecord);
+            _pnlDetailButtons.Controls.Add(_btnEditTicket);
+            _pnlDetailButtons.Controls.Add(_btnPrevRecord);
+            _pnlDetailButtons.Controls.Add(_btnNextRecord);
+            _pnlDetailButtons.Controls.Add(btnEditRecord);
+            _pnlDetailButtons.Resize += (s, e) => LayoutDetailButtons();
 
             detailTopBar.Controls.Add(lblRecordDetailTitle);
-            // Dock=Right 按添加顺序从右往左排布：修改(最右) → 编辑票据 → 保存/取消(默认隐藏) → 删除。
-            detailTopBar.Controls.Add(btnEditRecord);
-            detailTopBar.Controls.Add(_btnEditTicket);
-            detailTopBar.Controls.Add(btnSaveRecord);
-            detailTopBar.Controls.Add(btnCancelRecord);
-            detailTopBar.Controls.Add(btnDeleteRecord);
+            detailTopBar.Controls.Add(_pnlDetailButtons);
             detailTopBar.Controls.Add(btnDetailBack);
+            LayoutDetailButtons();   // 初始排布一次（此时“保存 / 取消”默认隐藏，不占位置）
+
+            // 【新增】为明细顶部各按钮设置鼠标悬浮提示：
+            // “◀ / ▶”分别提示“上一个 / 下一个”，“修改”提示“修改记录”，“编辑票据”提示“编辑票据”，“删除”提示“删除记录”。
+            _detailButtonToolTip = new ToolTip
+            {
+                AutoPopDelay = 5000,     // 悬浮后提示停留 5 秒
+                InitialDelay = 400,      // 移入按钮后 0.4 秒弹出
+                ReshowDelay = 100,       // 在按钮间移动时快速切换提示
+                ShowAlways = true        // 窗体非激活时也能显示，避免偶发不弹出
+            };
+            _detailButtonToolTip.SetToolTip(_btnPrevRecord, "上一个");
+            _detailButtonToolTip.SetToolTip(_btnNextRecord, "下一个");
+            _detailButtonToolTip.SetToolTip(btnEditRecord, "修改记录");
+            _detailButtonToolTip.SetToolTip(_btnEditTicket, "编辑票据");
+            _detailButtonToolTip.SetToolTip(btnDeleteRecord, "删除记录");
+            // ToolTip 是组件而非普通控件，不会随窗体自动释放，这里在窗体关闭时显式释放。
+            this.FormClosed += (s, e) => _detailButtonToolTip?.Dispose();
 
             recordDetailSummaryPanel = new Panel { Dock = DockStyle.Top, Height = 65, BackColor = Color.FromArgb(250, 250, 250) };
             recordDetailSummaryPanel.Paint += (s, e) => { using var pen = new Pen(Color.FromArgb(220, 220, 220), 1); e.Graphics.DrawLine(pen, 0, recordDetailSummaryPanel.Height - 1, recordDetailSummaryPanel.Width, recordDetailSummaryPanel.Height - 1); };
@@ -1069,6 +1132,38 @@ namespace SporteryForFun
             recordDetailPanel.Controls.Add(_ticketViewPanel);
             recordDetailPanel.Controls.Add(recordDetailSummaryPanel);
             recordDetailPanel.Controls.Add(detailTopBar);
+        }
+
+        // 【新增】明细顶部右侧按钮的统一高度与按钮间距（若要调整按钮高度，只改 DetailButtonHeight）。
+        // 【修改】按钮间距按需求设为 0：相邻按钮之间不留空隙、直接紧贴；若要恢复原来的疏排，把 DetailButtonGap 调回 6 即可。
+        private const int DetailButtonHeight = 31;
+        private const int DetailButtonGap = 0;
+
+        // 【修改】按固定次序重排明细顶部右侧按钮条：◀ 上一条 → ▶ 下一条 → 修改 → 保存 / 取消 → 编辑票据 → 删除。
+        // 全部用绝对坐标定位，与 Controls.Add 的顺序无关：
+        //   · “◀ 在左、▶ 在右”永远成立，两个箭头排在“修改”按钮之前（左侧）；
+        //   · “保存 / 取消”只在编辑态出现，恰好占住同时隐藏的“修改 / 编辑票据”的位置，查看态与编辑态按钮不会整体位移；
+        //   · 按钮间距取 DetailButtonGap（当前为 0），相邻按钮紧贴、不留空隙；
+        //   · 容器宽度随可见按钮的实际占宽变化，不会在标题一侧留下空白。
+        private void LayoutDetailButtons()
+        {
+            if (_pnlDetailButtons == null || _pnlDetailButtons.IsDisposed) return;
+
+            Control[] order = { _btnPrevRecord, _btnNextRecord, btnEditRecord, btnSaveRecord, btnCancelRecord, _btnEditTicket, btnDeleteRecord };
+
+            int y = Math.Max(0, (_pnlDetailButtons.Height - DetailButtonHeight) / 2);
+            int x = 0;
+
+            foreach (var btn in order)
+            {
+                if (btn == null || btn.IsDisposed || !btn.Visible) continue;
+                btn.Location = new Point(x, y);
+                if (btn.Height != DetailButtonHeight) btn.Size = new Size(btn.Width, DetailButtonHeight);
+                x += btn.Width + DetailButtonGap;
+            }
+
+            if (x > 0) x -= DetailButtonGap;                 // 末位按钮后不留多余间距
+            if (_pnlDetailButtons.Width != x) _pnlDetailButtons.Width = x;
         }
 
         // 【新增】初始化票据面板：编辑工具条（粘贴图片/保存/取消/删除）+ 图片区 + 上一张/下一张导航。
@@ -1138,18 +1233,29 @@ namespace SporteryForFun
             _btnCancelTicket.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _btnSaveTicket.Anchor = AnchorStyles.Top | AnchorStyles.Right;
 
-            Label lblTicketTip = new Label
+            // 【新增】提示行改用 LinkLabel：把其中的 “ticket” 做成带下划线链接，
+            // 点击后打开程序目录下的 ticket 文件夹，并尽量定位到当前正在查看的这张票据图片。
+            _lnkTicketFolder = new LinkLabel
             {
                 Text = "可直接 Ctrl+V 粘贴截图；保存后图片存入程序目录 ticket 文件夹",
                 AutoSize = true,
-                Font = UiFonts.Get("微软雅黑", 8.5F),
-                ForeColor = Color.DimGray,
+                Font = UiFonts.Get("微软雅黑", 10F, FontStyle.Bold),
+                ForeColor = Color.DimGray,                       // 普通文字沿用原来的深灰
+                LinkColor = Color.FromArgb(0, 102, 204),         // 链接文字：蓝色，便于识别可点击
+                ActiveLinkColor = Color.FromArgb(0, 70, 150),    // 按下时的深蓝
+                VisitedLinkColor = Color.FromArgb(0, 102, 204),  // 点过之后仍保持蓝色，不会变紫
+                LinkBehavior = LinkBehavior.AlwaysUnderline,   // 下划线常显（LinkBehavior 只有 SystemDefault/AlwaysUnderline/HoverUnderline/NeverUnderline 四个成员，没有 Underline）
                 Location = new Point(172, 15),
-                BackColor = Color.Transparent
+                BackColor = Color.Transparent,
+                Cursor = Cursors.Hand
             };
+            // LinkArea 只把 “ticket” 这 6 个字符圈为链接区域；起点用 IndexOf 算，日后微调文案也不会错位。
+            int ticketLinkStart = _lnkTicketFolder.Text.IndexOf("ticket", StringComparison.Ordinal);
+            if (ticketLinkStart >= 0) _lnkTicketFolder.LinkArea = new LinkArea(ticketLinkStart, "ticket".Length);
+            _lnkTicketFolder.LinkClicked += (s, e) => OpenTicketFolderAndLocate();
 
             _ticketEditBar.Controls.Add(btnPasteTicket);
-            _ticketEditBar.Controls.Add(lblTicketTip);
+            _ticketEditBar.Controls.Add(_lnkTicketFolder);
             _ticketEditBar.Controls.Add(_btnSaveTicket);
             _ticketEditBar.Controls.Add(_btnCancelTicket);
             _ticketEditBar.Controls.Add(_btnDeleteTicket);
@@ -1232,6 +1338,50 @@ namespace SporteryForFun
             _btnPrevTicket.Location = new Point(10, top);
             _btnNextTicket.Location = new Point(_ticketViewPanel.ClientSize.Width - 56, top);
             _lblTicketIndex.Location = new Point((_ticketViewPanel.ClientSize.Width - 80) / 2, _ticketViewPanel.ClientSize.Height - 40);
+        }
+
+        // 【新增】提示行上 “ticket” 链接的点击处理：打开 ticket 文件夹，
+        // 并在能取到当前票据文件时用资源管理器的 /select 参数定位选中该图片；
+        // 当前页是本次新粘贴、尚未落盘的图片（或文件已丢失）时，只打开文件夹本身。
+        private void OpenTicketFolderAndLocate()
+        {
+            try
+            {
+                string folder = TicketFolderFullPath;
+                if (!System.IO.Directory.Exists(folder)) System.IO.Directory.CreateDirectory(folder);
+
+                string current = GetCurrentTicketFileName();   // 相对路径（ticket/xxx.jpg），取不到时为 null
+                string full = null;
+                if (!string.IsNullOrWhiteSpace(current))
+                {
+                    string fileName = System.IO.Path.GetFileName(current.Replace('/', System.IO.Path.DirectorySeparatorChar));
+                    string candidate = System.IO.Path.Combine(folder, fileName);
+                    if (System.IO.File.Exists(candidate)) full = candidate;
+                }
+
+                var psi = full != null
+                    ? new System.Diagnostics.ProcessStartInfo("explorer.exe", "/select,\"" + full + "\"")
+                    : new System.Diagnostics.ProcessStartInfo("explorer.exe", "\"" + folder + "\"");
+                psi.UseShellExecute = true;   // 交给 Shell 打开，explorer.exe 才会生效 /select 参数
+                using var opened = System.Diagnostics.Process.Start(psi);   // 及时释放进程句柄，不影响已打开的窗口
+            }
+            catch (System.Exception ex)
+            {
+                MessageBox.Show($"打开票据目录失败: {ex.Message}", "提示");
+            }
+        }
+
+        // 【新增】取当前正在编辑（编辑态）或正在查看（查看态）的票据图片相对路径；
+        // 编辑态与暂存列表一一对应，新粘贴未落盘时返回 null；没有当前图片时同样返回 null。
+        private string GetCurrentTicketFileName()
+        {
+            if (_isEditingTicket)
+            {
+                if (_ticketEditIndex < 0 || _ticketEditIndex >= _ticketEditPaths.Count) return null;
+                return _ticketEditPaths[_ticketEditIndex];
+            }
+            if (_ticketIndex < 0 || _ticketIndex >= _tickets.Count) return null;
+            return _tickets[_ticketIndex].FilePath;
         }
 
 
@@ -1795,6 +1945,9 @@ namespace SporteryForFun
             }
 
             recordsListFlow.ResumeLayout();
+
+            // 【新增】列表重建后按新的记录顺序刷新导航箭头（“◀/▶”是否可用取决于当前选中记录的位置）。
+            UpdateRecordNavButtons();
         }
 
         // 判断一条记录是否符合当前状态筛选（进行中/已中奖/未中奖），规则与列表筛选保持一致。
@@ -1865,13 +2018,16 @@ namespace SporteryForFun
 
             // 5) 统计栏只统计 IsFinal == true 的记录；该记录的结算金额变化会影响统计栏，需同步重算。
             //    用缓存列表中最新对象替换同一条记录，保证统计读到的是最新结算结果。
-            if (record.IsFinal == true && _currentRecordList != null)
+            //    【修复】原判断只处理“变为正式”的情况，一旦由“正式”改回“非正式”（取消修改还原时常见），
+            //    缓存与统计仍停留在旧对象上，故改为：只要缓存里存在该记录就替换，并在前后任一为“正式”时重算统计。
+            if (_currentRecordList != null)
             {
                 int cachedIndex = _currentRecordList.FindIndex(r => r.Id == record.Id);
                 if (cachedIndex >= 0)
                 {
+                    bool wasFinal = _currentRecordList[cachedIndex].IsFinal == true;
                     _currentRecordList[cachedIndex] = record;
-                    UpdateStatistics(_currentRecordList);
+                    if (wasFinal || record.IsFinal == true) UpdateStatistics(_currentRecordList);
                 }
             }
         }
@@ -2045,11 +2201,86 @@ namespace SporteryForFun
             // 右侧直接进入新记录的票据界面，而不是先显示明细数据再跳转。
             bool keepTicketView = IsTicketCheckboxChecked() && !_isEditingRecord && !_isEditingTicket;
 
-            // 清掉上一条记录的票据视图残留（票据图片、翻页按钮），但不动“票据”复选框的勾选状态。
-            ResetTicketPanelsForRecordSwitch(keepTicketView);
+            // 【修改】整条切换过程（先收起旧票据视图 → 再重建 / 切到新视图）统一放在冻结重绘中进行，
+            // 最后由 EndDetailBulkUpdate 一次性呈现：点箭头上一条 / 下一条时，
+            // 屏幕不会先闪一下明细页（或空白）再显示票据，而是“刷新好了再显示”。
+            // Begin/End 支持嵌套，ShowRecordDetail 内部的成对调用会叠加计数，最外层结束时才真正呈现。
+            BeginDetailBulkUpdate();
+            try
+            {
+                // 清掉上一条记录的票据视图残留（票据图片、翻页按钮），但不动“票据”复选框的勾选状态。
+                ResetTicketPanelsForRecordSwitch(keepTicketView);
 
-            // 【修改】选中记录并显示明细后立即获取一次最新比分（fetchScoresImmediately 控制），随后由定时器按 1 分钟周期更新
-            ShowRecordDetail(record, fetchScoresImmediately, keepTicketView);
+                // 【修改】选中记录并显示明细后立即获取一次最新比分（fetchScoresImmediately 控制），随后由定时器按 1 分钟周期更新
+                ShowRecordDetail(record, fetchScoresImmediately, keepTicketView);
+            }
+            finally
+            {
+                EndDetailBulkUpdate();
+            }
+        }
+
+        // 【新增】明细顶部左右箭头：按列表顺序切换到上一条（delta=-1）或下一条（delta=+1）选号记录。
+        // 直接复用 SelectRecordRow，因此左侧列表的选中高亮会同步跟随；
+        // 切到已勾选“票据”的记录时，右侧仍直接显示该记录的票据图片，与手动点击记录的行为完全一致。
+        private void NavigateRecord(int delta)
+        {
+            if (_isEditingRecord || _isEditingTicket) return;
+            if (_currentDetailRecord == null || _currentRecordList == null || _currentRecordList.Count == 0) return;
+
+            int idx = _currentRecordList.FindIndex(r => r.Id == _currentDetailRecord.Id);
+            if (idx < 0) return;
+
+            int target = idx + delta;
+            if (target < 0 || target >= _currentRecordList.Count) return;
+
+            var record = _currentRecordList[target];
+            Panel row = FindRecordRowById(record.Id);
+            // 列表尚未显示该行（或正在重建）时不做切换，避免选中高亮与明细脱节
+            if (row == null) return;
+
+            SelectRecordRow(row, record, true);
+        }
+
+        // 【新增】按记录 Id（挂在左侧行 Panel 的 Tag 上）在“选号记录”列表中定位对应的行。
+        private Panel FindRecordRowById(long id)
+        {
+            if (recordsListFlow == null) return null;
+            foreach (Control ctrl in recordsListFlow.Controls)
+            {
+                if (ctrl is Panel p && p.Tag != null && p.Tag.Equals(id)) return p;
+            }
+            return null;
+        }
+
+        // 【新增】刷新顶部两个导航箭头的可用状态：
+        //   当前已是列表中第一条 → “◀”置灰；已是最后一条 → “▶”置灰；
+        //   处于“修改”或“票据编辑”态时两者都置灰（防止未保存的改动被切换记录丢弃）。
+        private void UpdateRecordNavButtons()
+        {
+            if (_btnPrevRecord == null || _btnNextRecord == null) return;
+
+            bool editing = _isEditingRecord || _isEditingTicket;
+            int idx = (!editing && _currentDetailRecord != null && _currentRecordList != null)
+                ? _currentRecordList.FindIndex(r => r.Id == _currentDetailRecord.Id)
+                : -1;
+
+            // 【修改】不再只切 Enabled：禁用态同时换成明显的“灰底 + 淡灰箭头 + 浅灰边框、默认光标”，
+            // 与可用态的“白底 + 黑色箭头 + 深灰边框、手型光标”形成强对比，一眼就能看出“已到首条 / 末条、不能点”。
+            ApplyNavButtonState(_btnPrevRecord, !editing && idx > 0);
+            ApplyNavButtonState(_btnNextRecord, !editing && idx >= 0 && idx < _currentRecordList.Count - 1);
+        }
+
+        // 【新增】统一设置明细顶部左右箭头按钮的可用 / 禁用外观（见 UpdateRecordNavButtons 调用处）。
+        private static void ApplyNavButtonState(Button btn, bool enabled)
+        {
+            if (btn == null || btn.IsDisposed) return;
+
+            btn.Enabled = enabled;
+            btn.BackColor = enabled ? Color.White : Color.FromArgb(228, 228, 228);
+            btn.ForeColor = enabled ? Color.Black : Color.FromArgb(170, 170, 170);
+            btn.FlatAppearance.BorderColor = enabled ? Color.Gray : Color.FromArgb(205, 205, 205);
+            btn.Cursor = enabled ? Cursors.Hand : Cursors.Default;
         }
 
         // 导入截图：OCR 识别文本→弹窗校对→解析为记录并保存。
@@ -2201,38 +2432,29 @@ namespace SporteryForFun
                     System.Diagnostics.Debug.WriteLine($"加载选号记录票据失败: {tex.Message}");
                 }
 
-                lblRecordDetailTitle.Text = $"记录明细  {record.SavedTime:yyyy-MM-dd HH:mm}  {record.CurrentPassType}  {record.CurrentMultiplier}倍";
+                lblRecordDetailTitle.Text = $"{record.SavedTime:yyyy-MM-dd HH:mm}  {record.CurrentPassType}  {record.CurrentMultiplier}倍";
 
-                // 利用挂起布局来防止添加卡片时的闪烁
-                recordDetailCardsFlow.SuspendLayout();
-                recordDetailSummaryPanel.SuspendLayout();
+                // 【修复】整块重建明细期间冻结重绘并挂起布局（与 EndDetailBulkUpdate 成对使用）：
+                // 卡片与汇总栏全部重建完成后一次性呈现，避免逐帧绘制造成的可见闪烁与卡顿。
+                BeginDetailBulkUpdate();
 
-                recordDetailCardsFlow.Controls.Clear();
-                if (record.matchModels != null)
+                // 【修改】“票据”视图下切换记录时不重建明细卡片：
+                // 卡片流在整个切换过程中始终隐藏、用户根本看不到，重建它只会白耗时间；
+                // 更关键的是——不重建就不会有“明细卡片视图”这一帧出现在屏幕上，彻底消除闪一下明细页的现象。
+                // 待用户取消勾选“票据”回到明细视图时，ShowDetailCardsView 会依据 _cardsBoundRecordId 按需补建。
+                if (keepTicketView)
                 {
-                    foreach (var m in record.matchModels)
-                    {
-                        var card = new MatchCardControl(m, readOnly: true);
-                        card.SetScoreEditable(false); // 确保初始为只读比分
-                        card.OnScoreChanged += Card_OnScoreChanged;
-                        // 【新增】明细编辑态：时间/让球/赔率被修改 → 即时重算；删除按钮 → 删除本场。
-                        card.OnDetailEdited += Card_OnDetailEdited;
-                        card.OnDeleteMatch += Card_OnDeleteMatch;
-                        recordDetailCardsFlow.Controls.Add(card);
-                    }
-
-                    // 【修改】仅当整条记录处于“进行中”时，才在每张卡片的主队名之后显示比赛进程（Period）；
-                    // 已中奖 / 未中奖的记录一律不显示 Period。
-                    ApplyPeriodBadgesForRecord(record);
+                    recordDetailCardsFlow.Visible = false;   // 保持卡片隐藏（票据视图使用同一块区域）
+                    _cardsBoundRecordId = -1;                // 卡片内容已与当前记录不一致，标记为过期
+                }
+                else
+                {
+                    BuildDetailCards(record);
                 }
 
-                // 注意：必须在卡片添加完成之后再更新汇总栏，否则会读到旧卡片的比分数据
+                // 汇总栏只依赖 record 对象（花费、理论最高奖、中奖情况、过关方式均由 BetCalculator 按记录数据计算），
+                // 因此票据视图下不重建卡片，汇总栏照样能刷新正确。
                 UpdateRecordDetailSummary(record);
-
-                recordDetailCardsFlow.ResumeLayout(false);
-                recordDetailCardsFlow.PerformLayout();
-                recordDetailSummaryPanel.ResumeLayout(false);
-                recordDetailSummaryPanel.PerformLayout();
 
                 SwitchRightPanel(recordDetailPanel);
 
@@ -2241,7 +2463,11 @@ namespace SporteryForFun
                 // 否则复位为明细卡片视图（保证切换记录后一定先看到明细数据）。
                 if (keepTicketView)
                 {
+                    // 【修改】勾选动作先屏蔽复选框事件，避免 CheckedChanged 里再触发一次 ShowTicketView
+                    //（那会让票据图片重复读盘、并多一次整块重绘）。
+                    _suppressTicketCheckChanged = true;
                     SetTicketCheckboxChecked(true);
+                    _suppressTicketCheckChanged = false;
                     ShowTicketView();
                 }
                 else
@@ -2249,11 +2475,23 @@ namespace SporteryForFun
                     ResetTicketViewToDetailCards();
                 }
 
+                // 【修复】解除批量刷新冻结：卡片、汇总栏与最终视图全部就绪后，一次性重绘呈现，
+                // 实现“刷新好了再显示”，避免切换记录时逐帧闪烁。
+                EndDetailBulkUpdate();
+
                 // 【修改】只有“进行中”的记录才需要自动获取比分：选中记录后立刻取一次，
                 // 之后由定时器按 1 分钟周期更新；非“进行中”的记录则停止定时器。
                 SyncAutoScoreTimer(fetchImmediately);
+
+                // 【新增】刷新顶部“上一条 / 下一条”箭头的可用状态（首条禁用◀、末条禁用▶）。
+                UpdateRecordNavButtons();
             }
-            catch (Exception ex) { MessageBox.Show($"显示记录失败: {ex.Message}", "错误"); }
+            catch (Exception ex)
+            {
+                // 【保障】异常时强制解除批量刷新冻结，避免明细面板被永久停止重绘。
+                ForceResetDetailBulkUpdate();
+                MessageBox.Show($"显示记录失败: {ex.Message}", "错误");
+            }
         }
 
         // 按记录是否“进行中”统一刷新各卡片的比赛进程（Period）：进行中显示，否则隐藏。
@@ -2305,23 +2543,37 @@ namespace SporteryForFun
             ShowDetailCardsView();
             UpdateTicketCheckboxEnabled();
 
-            foreach (Control ctrl in recordDetailCardsFlow.Controls)
+            // 【修复】把卡片切为可编辑会移入/移出若干覆盖输入框，统一冻结重绘并挂起布局，
+            // 全部切完后一次性呈现，消除进入编辑态时的闪烁。
+            BeginDetailBulkUpdate();
+            try
             {
-                if (ctrl is MatchCardControl card)
+                foreach (Control ctrl in recordDetailCardsFlow.Controls)
                 {
-                    // 刷新卡片显示并切换为可编辑状态（比分数据以当前记录为准）
-                    card.RefreshData();
-                    card.SetScoreEditable(true);
-                    // 【新增】明细编辑态：允许修改比赛时间、让球数、赔率，并显示“删除本场”按钮。
-                    card.SetDetailEditable(true);
+                    if (ctrl is MatchCardControl card)
+                    {
+                        // 刷新卡片显示并切换为可编辑状态（比分数据以当前记录为准）
+                        card.RefreshData();
+                        card.SetScoreEditable(true);
+                        // 【新增】明细编辑态：允许修改比赛时间、让球数、赔率，并显示“删除本场”按钮。
+                        card.SetDetailEditable(true);
+                    }
                 }
+
+                // 编辑态仍按“是否进行中”决定是否显示 Period（进行中可继续看到比赛进程）
+                ApplyPeriodBadgesForRecord(_currentDetailRecord);
+            }
+            finally
+            {
+                EndDetailBulkUpdate();
             }
 
-            // 编辑态仍按“是否进行中”决定是否显示 Period（进行中可继续看到比赛进程）
-            ApplyPeriodBadgesForRecord(_currentDetailRecord);
+            // 【修复】不再重建汇总栏（重建会使整条汇总栏重绘，并让“正式 / 票据”复选框重建跳动而闪烁），
+            // 改为就地切换两个复选框的可用状态，金额显示文本保持不变。
+            SetSummaryEditState(true);
 
-            // 重建汇总栏，使“正式”复选框进入可编辑状态
-            UpdateRecordDetailSummary(_currentDetailRecord);
+            // 【新增】进入修改态后两个导航箭头置灰：避免未保存的改动被切换记录丢弃。
+            UpdateRecordNavButtons();
         }
 
         // 取消编辑：从数据库读回原记录覆盖当前显示。
@@ -2329,20 +2581,54 @@ namespace SporteryForFun
         {
             if (_currentDetailRecord == null) return;
 
-            // 取消修改：从数据库重新读取原数据覆盖当前显示
-            using (var db = new DatabaseHelper<HistoryModel>(DbPath))
+            // 取消修改：从数据库重新读取原数据用于还原（读不到时退回当前对象）。
+            HistoryModel revert;
+            try
             {
-                var originalRecord = db.GetById(_currentDetailRecord.Id);
-                if (originalRecord != null)
+                using (var db = new DatabaseHelper<HistoryModel>(DbPath))
                 {
-                    ShowRecordDetail(originalRecord);
-                }
-                else
-                {
-                    ShowRecordDetail(_currentDetailRecord);
+                    revert = db.GetById(_currentDetailRecord.Id) ?? _currentDetailRecord;
                 }
             }
-            if (recordsListPanel.Visible) ShowRecordsList(false);
+            catch (System.Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"取消修改时读库失败: {ex.Message}");
+                revert = _currentDetailRecord;
+            }
+
+            var cards = recordDetailCardsFlow.Controls.OfType<MatchCardControl>().ToList();
+            int targetCount = revert.matchModels?.Count ?? 0;
+
+            if (targetCount > 0 && cards.Count == targetCount)
+            {
+                // 【修复】卡片数量与原始数据一致时，直接在既有卡片上换绑原始数据（不重建控件），
+                // 从根本上消除“取消”时整块重建造成的闪烁与卡顿。
+                BeginDetailBulkUpdate();
+                try
+                {
+                    for (int i = 0; i < cards.Count; i++)
+                    {
+                        // 先退出编辑态（此举会把赔率 Label 放回单元格），再换绑数据，
+                        // 否则 BindData 取赔率 Label 时会取到编辑框而抛出类型转换错误。
+                        cards[i].SetDetailEditable(false);
+                        cards[i].SetScoreEditable(false);
+                        cards[i].RebindData(revert.matchModels[i]);
+                    }
+                }
+                finally
+                {
+                    EndDetailBulkUpdate();
+                }
+
+                ApplyRecordEditExitInPlace(revert);
+            }
+            else
+            {
+                // 编辑期间删除过场次（卡片数量与库中不一致）等情形，退回整块重建（同样带防闪烁包装）。
+                ShowRecordDetail(revert);
+            }
+
+            if (recordsListPanel.Visible) UpdateRecordRowInPlace(revert);
         }
 
         // 保存编辑：写入“正式”标记；全部录完比分时结算奖金，随后更新数据库并刷新界面。
@@ -2381,9 +2667,11 @@ namespace SporteryForFun
                     db.Update(_currentDetailRecord);
                 }
 
-                ShowRecordDetail(_currentDetailRecord);
+                // 【修复】保存后不再整块重建右侧明细：把既有卡片就地切回只读并刷新文本与金额显示，
+                // 消除重建造成的闪烁与卡顿；左侧仅就地刷新当前记录一行，不重建整个列表。
+                ApplyRecordEditExitInPlace(_currentDetailRecord);
 
-                if (recordsListPanel.Visible) ShowRecordsList(false);
+                if (recordsListPanel.Visible) UpdateRecordRowInPlace(_currentDetailRecord);
             }
             catch (Exception ex)
             {
@@ -2396,20 +2684,48 @@ namespace SporteryForFun
         {
             if (_currentDetailRecord == null) return;
 
-            var result = MessageBox.Show("确定删除这条选号记录吗？", "确认删除", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            // 【新增】删除前的确认文案按是否“正式”购买记录区分：
+            //   正式记录的删除会连带选号记录与购买票据一起消失，故用更明确的文案提醒用户。
+            //   状态取“正式”复选框的当前勾选值——查看态下该框已同步为记录中的值，
+            //   编辑态下则反映用户此刻的勾选（二者任一情况下都与用户所见一致）；
+            //   复选框不存在时回退到记录字段 IsFinal。
+            bool isFinalRecord = (chkRecordIsFinal != null && !chkRecordIsFinal.IsDisposed)
+                ? chkRecordIsFinal.Checked
+                : (_currentDetailRecord.IsFinal == true);
+
+            string deleteConfirmText = isFinalRecord
+                ? "该选号记录为正式购买记录，删除会一并删除选号记录以及购买票据，确定删除吗？"
+                : "确定删除这条选号记录吗？";
+
+            var result = MessageBox.Show(deleteConfirmText, "确认删除", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
             if (result != DialogResult.Yes) return;
 
             try
             {
-                // 【新增】先删除该记录关联的票据数据与图片文件，避免残留孤儿文件。
-                DeleteTicketsOfRecord(_currentDetailRecord.Id, deleteFiles: true);
+                long deletingId = _currentDetailRecord.Id;
+
+                // 关联删除共三部分，缺一不可：
+                //   ① 票据表 TicketModel 中该记录的全部行（按 HistoryId 匹配）；
+                //   ② 票据对应的图片文件（ticket 文件夹内，按表中 FilePath 逐个删除）；
+                //   ③ 选号记录主表 HistoryModel 的这一行——明细比赛列表（matchModels）由反射 ORM
+                //      序列化成字符串、与主记录同存一列，删掉该行即连同“记录明细”一起消失，
+                //      不需要另建明细表、也不存在需要单独清理的明细行。
+                DeleteTicketsOfRecord(deletingId, deleteFiles: true);
 
                 using (var db = new DatabaseHelper<HistoryModel>(DbPath))
                 {
-                    db.Delete(_currentDetailRecord.Id);
+                    db.Delete(deletingId);
                 }
 
+                // 兜底清理无主票据图片：只删“数据库里已不被任何记录引用、且符合本程序命名格式”的图片，
+                // 用于回收上次保存中断等原因留下的残留文件；手工放入 ticket 文件夹的文件不受影响。
+                CleanupOrphanTicketFiles();
+
+                // 重置明细/票据相关的缓存引用，避免刚被删除的记录 Id 或票据列表在下次打开明细时被误用。
                 _currentDetailRecord = null;
+                _tickets = new List<TicketModel>();
+                _ticketIndex = -1;
+                _cardsBoundRecordId = -1;
 
                 if (recordsListPanel.Visible) ShowRecordsList(false);
                 else SwitchRightPanel(webView);
@@ -2482,10 +2798,38 @@ namespace SporteryForFun
             }
         }
 
+        // 【新增】按记录数据重建明细卡片：清空原卡片后逐张新建并挂上三个事件，最后按“是否进行中”刷新 Period。
+        // 同时记录卡片流当前绑定的记录 Id（_cardsBoundRecordId），供“票据视图下切换记录时不重建卡片、
+        // 回到明细视图时按需补建”判断（见 ShowDetailCardsView / ResetTicketViewToDetailCards）。
+        private void BuildDetailCards(HistoryModel record)
+        {
+            recordDetailCardsFlow.Controls.Clear();
+            if (record != null && record.matchModels != null)
+            {
+                foreach (var m in record.matchModels)
+                {
+                    var card = new MatchCardControl(m, readOnly: true);
+                    card.SetScoreEditable(false); // 初始为只读比分
+                    card.OnScoreChanged += Card_OnScoreChanged;
+                    // 明细编辑态：时间/让球/赔率被修改 → 即时重算；删除按钮 → 删除本场。
+                    card.OnDetailEdited += Card_OnDetailEdited;
+                    card.OnDeleteMatch += Card_OnDeleteMatch;
+                    recordDetailCardsFlow.Controls.Add(card);
+                }
+
+                // 仅当整条记录处于“进行中”时，才在每张卡片的主队名之后显示比赛进程（Period）；
+                // 已中奖 / 未中奖的记录一律不显示。
+                ApplyPeriodBadgesForRecord(record);
+            }
+
+            _cardsBoundRecordId = record != null ? record.Id : -1;
+        }
+
         // 【新增】重建右侧明细卡片，可指定是否保持编辑态（删除场次后需要保持在编辑模式）。
         private void RebuildDetailCards(HistoryModel record, bool keepEditing)
         {
-            recordDetailCardsFlow.SuspendLayout();
+            // 【修复】整块重建同样冻结重绘并挂起布局，重建完成后一次性呈现。
+            BeginDetailBulkUpdate();
             recordDetailCardsFlow.Controls.Clear();
             if (record.matchModels != null)
             {
@@ -2511,8 +2855,8 @@ namespace SporteryForFun
 
                 if (!keepEditing) ApplyPeriodBadgesForRecord(record);
             }
-            recordDetailCardsFlow.ResumeLayout(false);
-            recordDetailCardsFlow.PerformLayout();
+            _cardsBoundRecordId = record != null ? record.Id : -1;
+            EndDetailBulkUpdate();
         }
 
         // 重建明细顶部汇总栏：花费、理论最高奖、中奖情况、过关方式，以及可编辑的“正式”复选框。
@@ -2753,7 +3097,9 @@ namespace SporteryForFun
         // 用于：修改让球数 / 赔率（Card_OnDetailEdited）后即时反馈奖金变化。
         private void UpdateRecordDetailMoneyLabels(HistoryModel record)
         {
-            if (record == null || !_isEditingRecord) return;
+            // 注意：不加 _isEditingRecord 判断——退出编辑（保存 / 取消）后同样需要就地刷新金额显示；
+            // 调用点（Card_OnScoreChanged / Card_OnDetailEdited / 退出编辑）均已自行确保时机正确。
+            if (record == null) return;
 
             // 花费金额：由过关方式与倍数决定（改赔率不影响），但删除场次会改变总注数，故此处一并刷新。
             if (_sumCostValue != null)
@@ -2814,7 +3160,164 @@ namespace SporteryForFun
                     : $"{record.CurrentPassType} × {record.CurrentMultiplier} (共{matchCount}场)";
             }
 
-            lblRecordDetailTitle.Text = $"记录明细  {record.SavedTime:yyyy-MM-dd HH:mm}  {record.CurrentPassType}  {record.CurrentMultiplier}倍";
+            lblRecordDetailTitle.Text = $"{record.SavedTime:yyyy-MM-dd HH:mm}  {record.CurrentPassType}  {record.CurrentMultiplier}倍";
+        }
+
+        // ================== 明细刷新防闪烁（冻结重绘 / 就地退出编辑） ==================
+
+        // 【新增】WinForms 批量重建控件时的防闪烁核心：控件每次增删都会各自触发重绘，
+        // SuspendLayout 只抑制布局计算、挡不住重绘，因此必须直控窗口重绘（WM_SETREDRAW）。
+        // 做法：整块重建前关闭重绘、结束后开启并整块重绘一次，实现“刷新好了再显示”。
+        private const int WM_SETREDRAW = 0x000B;
+
+        // 批量刷新嵌套深度：允许 ShowRecordDetail / RebuildDetailCards / 退出编辑等嵌套调用成对使用。
+        private int _detailBulkDepth = 0;
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Auto)]
+        private static extern int SendMessage(IntPtr hWnd, int wMsg, bool wParam, IntPtr lParam);
+
+        // 对指定控件发送 WM_SETREDRAW 以开启/关闭重绘（句柄未创建时忽略）。
+        private static void SetControlRedraw(Control c, bool enabled)
+        {
+            if (c == null || c.IsDisposed || !c.IsHandleCreated) return;
+            SendMessage(c.Handle, WM_SETREDRAW, enabled, IntPtr.Zero);
+        }
+
+        // 开始批量刷新明细（可嵌套）：冻结明细面板与卡片流、汇总栏的重绘，并挂起它们的布局。
+        private void BeginDetailBulkUpdate()
+        {
+            if (++_detailBulkDepth != 1) return;
+            recordDetailCardsFlow.SuspendLayout();
+            recordDetailSummaryPanel.SuspendLayout();
+            // 【修改】票据面板一并挂起布局、冻结重绘：切换记录时“收起旧票据视图”的动作也发生在冻结期内，
+            // 屏幕会保持住上一帧，直到 EndDetailBulkUpdate 一次性呈现新视图，中途不会闪出明细页或空白。
+            if (_ticketViewPanel != null && !_ticketViewPanel.IsDisposed) _ticketViewPanel.SuspendLayout();
+            SetControlRedraw(recordDetailPanel, false);
+            SetControlRedraw(recordDetailCardsFlow, false);
+            SetControlRedraw(recordDetailSummaryPanel, false);
+            SetControlRedraw(_ticketViewPanel, false);
+        }
+
+        // 结束批量刷新（必须与 BeginDetailBulkUpdate 成对）：恢复布局与重绘，并整块重绘一次。
+        private void EndDetailBulkUpdate()
+        {
+            if (_detailBulkDepth == 0) return;
+            if (--_detailBulkDepth != 0) return;
+
+            recordDetailCardsFlow.ResumeLayout(false);
+            recordDetailCardsFlow.PerformLayout();
+            recordDetailSummaryPanel.ResumeLayout(false);
+            recordDetailSummaryPanel.PerformLayout();
+            if (_ticketViewPanel != null && !_ticketViewPanel.IsDisposed)
+            {
+                // 【修复】票据面板与其内图片框均为 Dock=Fill：仅 ResumeLayout(false) 不会补跑挂起的布局，
+                // 此时面板往往还不可见、尺寸未变，之后勾选“票据”置为可见时不再触发尺寸变更，
+                // 图片框尺寸就停留在挂起前的小尺寸（图片缩在左上角）。这里强制重算一次，保证图片框铺满。
+                _ticketViewPanel.ResumeLayout(false);
+                _ticketViewPanel.PerformLayout();
+            }
+
+            SetControlRedraw(recordDetailCardsFlow, true);
+            SetControlRedraw(recordDetailSummaryPanel, true);
+            SetControlRedraw(_ticketViewPanel, true);
+            SetControlRedraw(recordDetailPanel, true);
+
+            if (recordDetailCardsFlow != null && !recordDetailCardsFlow.IsDisposed) recordDetailCardsFlow.Invalidate(true);
+            if (_ticketViewPanel != null && !_ticketViewPanel.IsDisposed) _ticketViewPanel.Invalidate(true);
+            if (recordDetailPanel != null && !recordDetailPanel.IsDisposed) recordDetailPanel.Invalidate(true);
+        }
+
+        // 【保障】批量刷新过程中抛异常导致 Begin/End 不成对时，强制解除冻结，
+        // 避免明细面板被永久停止重绘（表现为整块区域不再刷新）。
+        private void ForceResetDetailBulkUpdate()
+        {
+            if (_detailBulkDepth == 0) return;
+            _detailBulkDepth = 0;
+            try
+            {
+                recordDetailCardsFlow?.ResumeLayout(false);
+                recordDetailCardsFlow?.PerformLayout();
+                recordDetailSummaryPanel?.ResumeLayout(false);
+                recordDetailSummaryPanel?.PerformLayout();
+                if (_ticketViewPanel != null && !_ticketViewPanel.IsDisposed)
+                {
+                    _ticketViewPanel.ResumeLayout(false);
+                    _ticketViewPanel.PerformLayout();
+                }
+                SetControlRedraw(recordDetailCardsFlow, true);
+                SetControlRedraw(recordDetailSummaryPanel, true);
+                SetControlRedraw(_ticketViewPanel, true);
+                SetControlRedraw(recordDetailPanel, true);
+                recordDetailPanel?.Invalidate(true);
+            }
+            catch (System.Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"解除明细刷新冻结失败: {ex.Message}");
+            }
+        }
+
+        // 【新增】就地切换顶部汇总栏的“编辑 / 查看”状态：只改“正式”“票据”两个复选框的可用性，
+        // 不重建汇总栏控件，因此面板不闪烁、复选框不跳动、勾选状态也不会被重置。
+        private void SetSummaryEditState(bool editing)
+        {
+            if (chkRecordIsFinal != null && !chkRecordIsFinal.IsDisposed)
+            {
+                chkRecordIsFinal.Enabled = editing;
+                chkRecordIsFinal.Cursor = editing ? Cursors.Hand : Cursors.Default;
+                // 就地同步勾选状态：读取记录里的“正式”标记（查看态下 Setter 不会回写数据）
+                chkRecordIsFinal.Checked = _currentDetailRecord?.IsFinal == true;
+            }
+
+            UpdateTicketCheckboxEnabled();
+        }
+
+        // 【新增】退出明细编辑态并“就地”刷新（保存 / 取消共用）：
+        // 不重建右侧卡片与汇总栏，只把既有卡片切回只读并刷新文本、金额显示、过关方式与标题栏，
+        // 从根本上消除保存 / 取消时整块重建造成的闪烁与卡顿。
+        private void ApplyRecordEditExitInPlace(HistoryModel record)
+        {
+            if (record == null) return;
+
+            _currentDetailRecord = record;
+            _isEditingRecord = false;
+
+            // 顶部按钮回到查看态
+            btnEditRecord.Visible = true;
+            _btnEditTicket.Visible = true;
+            btnSaveRecord.Visible = false;
+            btnCancelRecord.Visible = false;
+            btnDeleteRecord.Enabled = true;
+            btnDeleteRecord.BackColor = Color.Firebrick;
+
+            // 卡片就地切回只读（复用既有控件实例，不重建）
+            BeginDetailBulkUpdate();
+            try
+            {
+                foreach (var card in recordDetailCardsFlow.Controls.OfType<MatchCardControl>().ToList())
+                {
+                    card.SetDetailEditable(false);
+                    card.SetScoreEditable(false);
+                    card.RefreshData();
+                }
+                ApplyPeriodBadgesForRecord(record);
+            }
+            finally
+            {
+                EndDetailBulkUpdate();
+            }
+
+            // 就地刷新金额显示、过关方式与最顶部标题栏
+            UpdateRecordDetailMoneyLabels(record);
+            UpdateRecordDetailPassAndTitle(record);
+
+            // 汇总栏复选框回到查看态（就地切换，不重建）
+            SetSummaryEditState(false);
+
+            // 恢复后台自动取分的按需启停
+            SyncAutoScoreTimer(false);
+
+            // 【新增】退出编辑态后按当前位置恢复两个导航箭头的可用状态。
+            UpdateRecordNavButtons();
         }
 
         // 【新增】构建“正式”复选框（任选9场与竞彩明细共用），仅编辑态可勾选。
@@ -2917,6 +3420,22 @@ namespace SporteryForFun
             {
                 if (_ticketEditBar != null && !_ticketEditBar.IsDisposed) _ticketEditBar.Visible = false;
                 if (_ticketViewPanel != null && !_ticketViewPanel.IsDisposed) _ticketViewPanel.Visible = false;
+                // 【新增】若卡片流还停留在别的记录（票据视图下切换过来、尚未补建），先补建再显示，
+                // 避免显示出上一条记录的卡片数据。
+                if (_currentDetailRecord != null && _cardsBoundRecordId != _currentDetailRecord.Id)
+                {
+                    BeginDetailBulkUpdate();
+                    try
+                    {
+                        BuildDetailCards(_currentDetailRecord);
+                        UpdateRecordDetailSummary(_currentDetailRecord);
+                    }
+                    finally
+                    {
+                        EndDetailBulkUpdate();
+                    }
+                }
+
                 if (recordDetailCardsFlow != null && !recordDetailCardsFlow.IsDisposed)
                 {
                     recordDetailCardsFlow.Visible = true;
@@ -2969,9 +3488,32 @@ namespace SporteryForFun
         // 切换到明细卡片视图（隐藏票据面板，显示卡片流），不改变“票据”复选框本身。
         private void ShowDetailCardsView()
         {
-            _ticketViewPanel.Visible = false;
-            recordDetailCardsFlow.Visible = true;
-            recordDetailCardsFlow.BringToFront();
+            bool needBuild = _currentDetailRecord != null && _cardsBoundRecordId != _currentDetailRecord.Id;
+
+            // 【修改】“收起票据面板 + 显示卡片流（必要时补建卡片与汇总栏）”整个过程放在冻结重绘里，
+            // 结束时一次性呈现：取消勾选“票据”回到明细数据时，不会先闪一下空白或上一条记录的卡片。
+            BeginDetailBulkUpdate();
+            try
+            {
+                // 必须先收起票据面板：否则随后重建汇总栏时，会因“票据面板仍可见”又把“票据”复选框勾上，
+                // 立刻回弹到票据视图，形成来回闪烁。
+                _ticketViewPanel.Visible = false;
+
+                // 【新增】票据视图下切换过来的记录还没建过卡片（_cardsBoundRecordId 与当前记录不一致）时按需补建，
+                // 否则会看到上一条记录的卡片数据。
+                if (needBuild)
+                {
+                    BuildDetailCards(_currentDetailRecord);
+                    UpdateRecordDetailSummary(_currentDetailRecord);
+                }
+
+                recordDetailCardsFlow.Visible = true;
+                recordDetailCardsFlow.BringToFront();
+            }
+            finally
+            {
+                EndDetailBulkUpdate();
+            }
         }
 
         // 切换到票据查看视图：加载并展示当前记录已保存的第一张/当前票据。
@@ -3006,7 +3548,9 @@ namespace SporteryForFun
                 string full = System.IO.Path.Combine(TicketFolderFullPath, fileName);
                 if (!System.IO.File.Exists(full)) return null;
                 using var fs = new System.IO.FileStream(full, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite);
-                return Image.FromStream(fs);
+                using var raw = Image.FromStream(fs);
+                // 复制成独立位图，避免 FileStream 关闭后 GDI+ 延迟解码导致图片失效（显示红叉）。
+                return new Bitmap(raw);
             }
             catch (System.Exception ex)
             {
@@ -3068,15 +3612,30 @@ namespace SporteryForFun
 
         private void EnterTicketEdit()
         {
+            // 先把该记录名下的旧命名票据（无序号 20261219.png、早期 2026121901.jpg、20261219_01.png 等）
+            // 统一重命名为 {日期}_{序号}_{金额}元 并同步数据库，再清理无主残留文件，
+            // 使编辑态看到的就是当前命名规则下的文件；随后刷新票据列表（FilePath 可能已变化）。
+            if (_currentDetailRecord != null)
+            {
+                RenameLegacyTicketFiles(_currentDetailRecord.Id, ResolveTicketDate(),
+                    FormatTicketCostText(_currentDetailRecord.CostMoney));
+                CleanupOrphanTicketFiles();
+                LoadTicketsForRecord(_currentDetailRecord);
+            }
+
             _isEditingTicket = true;
             UpdateTicketCheckboxEnabled();
 
-            // 顶部按钮区切换为“保存/取消/删除”（票据编辑专用），其余按钮隐藏。
+            // 顶部明细按钮条整体让位：票据编辑的“保存/取消/删除”在票据工具条上，这里的按钮全部隐藏。
             btnEditRecord.Visible = false;
             _btnEditTicket.Visible = false;
             btnSaveRecord.Visible = false;
             btnCancelRecord.Visible = false;
             btnDeleteRecord.Visible = false;
+            // 【新增】编辑票据时一并隐藏“◀ / ▶”记录切换箭头：票据编辑区有自己的图片翻页箭头，
+            // 两组箭头并存容易混淆，且编辑中本就不允许切换记录（按钮 VisibleChanged 会自动触发重排）。
+            _btnPrevRecord.Visible = false;
+            _btnNextRecord.Visible = false;
             _btnSaveTicket.Visible = true;
             _btnCancelTicket.Visible = true;
             _btnDeleteTicket.Visible = true;
@@ -3084,11 +3643,13 @@ namespace SporteryForFun
             // 暂存已保存票据的图片，标记为“非新增”；新粘贴的图片标记为新增。
             _ticketEditImages.Clear();
             _ticketEditIsNew.Clear();
+            _ticketEditPaths.Clear();                // 【新增】路径列表与图片列表同步重建
             foreach (var t in _tickets)
             {
                 var img = LoadTicketImage(t);
                 _ticketEditImages.Add(img);          // 图片丢失也保留占位（与数据一致，由删除清理）
                 _ticketEditIsNew.Add(false);
+                _ticketEditPaths.Add(t.FilePath);    // 【新增】记住该票据的落盘路径，供 ticket 链接定位
             }
             _ticketEditIndex = _ticketEditImages.Count > 0 ? 0 : -1;
 
@@ -3143,6 +3704,7 @@ namespace SporteryForFun
                 var copy = new Bitmap(src);
                 _ticketEditImages.Add(copy);
                 _ticketEditIsNew.Add(true);
+                _ticketEditPaths.Add(null);          // 【新增】新粘贴的图片尚未落盘，路径记 null
                 _ticketEditIndex = _ticketEditImages.Count - 1;
                 RenderTicketEdit();
             }
@@ -3169,25 +3731,156 @@ namespace SporteryForFun
         }
 
         // 为一天的票据文件名维护“下一个可用序号”，保证一次保存多张时不重名。
-        // 第一次调用返回无序号名（yyyyMMdd.png）；之后依次返回 yyyyMMdd01.png、02…
-        private (string fileName, int nextSeq) AllocateTicketFileName(string dateYmd, int startSeq, bool firstUsed)
+        // 基名统一为 yyyyMMdd_NN_XX元（NN 为从 01 起的两位序号，XX 为购买金额：
+        // 20261219_01_128元、20261219_02_128元…），后缀由实际采用的编码决定（JPEG 为 .jpg，PNG 为 .png）。
+        private (string baseName, int nextSeq) AllocateTicketFileName(string dateYmd, string costText, int startSeq)
         {
             System.IO.Directory.CreateDirectory(TicketFolderFullPath);
 
-            // 第一张（无序号名）尚未被占用，且当前确为本次首张时，直接用无序号名。
-            bool bareExists = System.IO.File.Exists(System.IO.Path.Combine(TicketFolderFullPath, dateYmd + ".png"));
-            if (!firstUsed && !bareExists && startSeq <= 0)
+            // 判断某个基名（不含后缀）是否已被任一可能后缀占用，避免新旧文件撞名。
+            bool BaseNameExists(string baseName)
             {
-                return (dateYmd + ".png", 1);
+                foreach (var ext in new[] { ".jpg", ".jpeg", ".png", ".bmp" })
+                {
+                    if (System.IO.File.Exists(System.IO.Path.Combine(TicketFolderFullPath, baseName + ext))) return true;
+                }
+                return false;
             }
 
             // 从 startSeq 起找一个目录中未占用的两位序号，避免与历史文件冲突。
             int seq = Math.Max(1, startSeq);
-            while (System.IO.File.Exists(System.IO.Path.Combine(TicketFolderFullPath, $"{dateYmd}{seq:D2}.png")))
+            while (BaseNameExists($"{dateYmd}_{seq:D2}_{costText}元"))
             {
                 seq++;
             }
-            return ($"{dateYmd}{seq:D2}.png", seq + 1);
+            return ($"{dateYmd}_{seq:D2}_{costText}元", seq + 1);
+        }
+
+        // 把购买金额格式化成票据文件名里的“XX元”文本：整数不带小数（128 元），
+        // 非整数最多保留两位（128.5 元）。用不变文化格式，避免不同区域设置下出现逗号分隔。
+        private static string FormatTicketCostText(decimal cost)
+        {
+            var text = cost.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+            return string.IsNullOrEmpty(text) ? "0" : text;
+        }
+
+        // 判断文件名是否已符合当前命名规则（{日期}_{两位序号}_{金额}元.{后缀}）。
+        private static bool IsTicketFileNameUpToDate(string fileName, string dateYmd, string costText)
+        {
+            if (string.IsNullOrWhiteSpace(fileName)) return false;
+            string name = System.IO.Path.GetFileNameWithoutExtension(fileName);
+            string prefix = dateYmd + "_";
+            string suffix = "_" + costText + "元";
+            return name.StartsWith(prefix, StringComparison.Ordinal)
+                && name.EndsWith(suffix, StringComparison.Ordinal)
+                && name.Length > prefix.Length + suffix.Length;   // 前缀与后缀之间至少还有两位序号
+        }
+
+        // 判断某文件名是否为本程序生成的票据图片：去扩展名后首 8 位为日期数字，且扩展名属常见图片格式。
+        // 用于把“程序生成的文件”与用户手工放进 ticket 目录的其他文件区分开，清理时不误删。
+        private static bool LooksLikeTicketImageFile(string fileName)
+        {
+            string name = System.IO.Path.GetFileNameWithoutExtension(fileName);
+            if (name.Length < 8) return false;
+            for (int i = 0; i < 8; i++)
+            {
+                if (!char.IsDigit(name[i])) return false;
+            }
+            string ext = System.IO.Path.GetExtension(fileName);
+            return ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // 把某条选号记录名下的旧格式票据文件（无序号 20261219.png、早期 2026121901.jpg、
+        // 20261219_01.png 等）统一重命名为当前规则 {日期}_{序号}_{金额}元.{后缀}，
+        // 并同步更新数据库中该票据的 FilePath —— 这样不必等用户点“保存”，
+        // 进入“编辑票据”时磁盘上的文件就已经是当前命名。
+        // 文件在磁盘上已丢失（票据图丢失）时跳过，保持记录原样，交由正常保存流程处理。
+        // 全程异常吞掉，不影响进入票据编辑态。
+        private void RenameLegacyTicketFiles(long historyId, string dayYmd, string costText)
+        {
+            try
+            {
+                System.IO.Directory.CreateDirectory(TicketFolderFullPath);
+
+                var tickets = GetTicketsByHistoryId(historyId);
+                if (tickets.Count == 0) return;
+
+                int nextSeq = 1;
+                using var db = new DatabaseHelper<TicketModel>(DbPath);
+                foreach (var t in tickets)
+                {
+                    string oldRel = t.FilePath;
+                    if (string.IsNullOrWhiteSpace(oldRel)) continue;
+
+                    string oldName = System.IO.Path.GetFileName(oldRel.Replace('/', System.IO.Path.DirectorySeparatorChar));
+                    if (IsTicketFileNameUpToDate(oldName, dayYmd, costText)) continue;   // 已是新命名
+
+                    string oldFull = System.IO.Path.Combine(TicketFolderFullPath, oldName);
+                    if (!System.IO.File.Exists(oldFull)) continue;                      // 文件丢失，保持记录原样
+
+                    // 旧名里的日期可能与当前记录日期不一致，统一按记录的比赛日归档。
+                    var (baseName, seq) = AllocateTicketFileName(dayYmd, costText, nextSeq);
+                    nextSeq = seq;
+
+                    string ext = System.IO.Path.GetExtension(oldName);
+                    string newName = baseName + ext;
+                    if (string.Equals(newName, oldName, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    string newFull = System.IO.Path.Combine(TicketFolderFullPath, newName);
+                    if (System.IO.File.Exists(newFull)) continue;                       // 目标名已被占用，跳过
+
+                    System.IO.File.Move(oldFull, newFull);
+
+                    string newRel = BuildTicketRelativePath(newName);
+                    db.ExecuteNonQuery(
+                        "UPDATE \"TicketModel\" SET \"FilePath\" = $p WHERE \"Id\" = $id;",
+                        ("$p", newRel), ("$id", t.Id));
+                    t.FilePath = newRel;
+                }
+            }
+            catch (System.Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"重命名旧票据文件失败: {ex.Message}");
+            }
+        }
+
+        // 清理 ticket 文件夹里不再被任何票据记录引用、且属于本程序命名格式的图片文件，
+        // 包括历史遗留的旧命名（20261219.png、2026121901.jpg、20261219_01.png 等）。
+        // 只处理文件名以 8 位日期开头的图片，用户手工放入的其他文件一概不动。
+        private void CleanupOrphanTicketFiles()
+        {
+            try
+            {
+                if (!System.IO.Directory.Exists(TicketFolderFullPath)) return;
+
+                // 收集数据库中所有票据记录引用的“文件名”（只比对文件名，避免路径写法差异）。
+                var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using (var db = new DatabaseHelper<TicketModel>(DbPath))
+                {
+                    foreach (var rel in db.Query(
+                        "SELECT \"FilePath\" FROM \"TicketModel\";",
+                        reader => reader.IsDBNull(0) ? null : reader.GetString(0)))
+                    {
+                        if (string.IsNullOrWhiteSpace(rel)) continue;
+                        referenced.Add(System.IO.Path.GetFileName(rel.Replace('/', System.IO.Path.DirectorySeparatorChar)));
+                    }
+                }
+
+                foreach (var full in System.IO.Directory.GetFiles(TicketFolderFullPath))
+                {
+                    string name = System.IO.Path.GetFileName(full);
+                    if (referenced.Contains(name)) continue;          // 仍被引用，保留
+                    if (!LooksLikeTicketImageFile(name)) continue;    // 非本程序生成的图片，保留
+                    System.IO.File.Delete(full);
+                }
+            }
+            catch (System.Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"清理无主票据文件失败: {ex.Message}");
+            }
         }
 
         // “保存”：把本次编辑结果落库并写文件（旧票据按编辑后列表重建，新增图片写盘）。
@@ -3210,18 +3903,17 @@ namespace SporteryForFun
                     ("$hid", _currentDetailRecord.Id));
 
                 var newRelPaths = new List<string>();
-                int nextSeq = 0;       // 下一个待分配的序号（0 表示首张尚未分配）
-                bool firstUsed = false; // 本次保存是否已用掉“无序号名”
+                string costText = FormatTicketCostText(_currentDetailRecord.CostMoney);   // 文件名里的“XX元”取购买金额
+                int nextSeq = 1;       // 下一个待分配的序号，默认从 01 开始
                 for (int i = 0; i < _ticketEditImages.Count; i++)
                 {
                     Image img = _ticketEditImages[i];
                     if (img == null) continue;
 
-                    var (fileName, seq) = AllocateTicketFileName(dateYmd, nextSeq, firstUsed);
+                    var (baseName, seq) = AllocateTicketFileName(dateYmd, costText, nextSeq);
                     nextSeq = seq;
-                    firstUsed = true;
-                    string full = System.IO.Path.Combine(TicketFolderFullPath, fileName);
-                    SaveImageAsPng(img, full);
+                    // 编码与写盘都在 SaveTicketImage 内完成，返回带后缀的实际文件名。
+                    string fileName = SaveTicketImage(img, baseName);
 
                     string rel = BuildTicketRelativePath(fileName);
                     newRelPaths.Add(rel);
@@ -3246,6 +3938,7 @@ namespace SporteryForFun
                 }
 
                 // 退出编辑态并以查看态展示最新结果，自动勾选“票据”复选框。
+                CleanupOrphanTicketFiles();      // 顺手清掉旧命名遗留的无主文件
                 LoadTicketsForRecord(_currentDetailRecord);
                 ExitTicketEditUi(resetCheckbox: false);
                 SetTicketCheckboxChecked(true);
@@ -3257,11 +3950,79 @@ namespace SporteryForFun
             }
         }
 
-        // 统一以 PNG 落盘。
-        private static void SaveImageAsPng(Image img, string fullPath)
+        // 把一张票据图片压缩写盘，返回实际文件名（含后缀）。
+        // 做法：先按最长边上限等比缩小、并合成白底 24 位位图，再分别用 JPEG(质量 85) 与 PNG 编码，
+        // 取体积更小的一种落盘 —— 拍照/带噪点类内容 JPEG 通常远小于 PNG，纯净白底图则 PNG 更小，
+        // 因此无论票据来自哪种来源，保存后的体积都不会比原来更大。
+        private static string SaveTicketImage(Image img, string baseName)
         {
-            using var bmp = new Bitmap(img);
-            bmp.Save(fullPath, System.Drawing.Imaging.ImageFormat.Png);
+            using var prepared = PrepareTicketBitmap(img);
+
+            byte[] asJpeg = EncodeTicketBytes(prepared, System.Drawing.Imaging.ImageFormat.Jpeg, TicketJpegQuality);
+            byte[] asPng = EncodeTicketBytes(prepared, System.Drawing.Imaging.ImageFormat.Png, 0);
+
+            bool useJpeg = asJpeg.Length <= asPng.Length;
+            string fileName = baseName + (useJpeg ? ".jpg" : ".png");
+            string full = System.IO.Path.Combine(TicketFolderFullPath, fileName);
+            System.IO.File.WriteAllBytes(full, useJpeg ? asJpeg : asPng);
+            return fileName;
+        }
+
+        // 把位图编码成字节数组；format 为 JPEG 时按 jpegQuality 指定质量。
+        private static byte[] EncodeTicketBytes(Bitmap bmp, System.Drawing.Imaging.ImageFormat format, long jpegQuality)
+        {
+            using var ms = new System.IO.MemoryStream();
+            var encoder = format == System.Drawing.Imaging.ImageFormat.Jpeg ? TicketJpegEncoder : null;
+            if (encoder != null)
+            {
+                using var ep = new System.Drawing.Imaging.EncoderParameters(1);
+                ep.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, jpegQuality);
+                bmp.Save(ms, encoder, ep);
+            }
+            else
+            {
+                bmp.Save(ms, format);
+            }
+            return ms.ToArray();
+        }
+
+        // 系统的 JPEG 编码器（用于按质量参数编码）；取不到时返回 null。
+        private static System.Drawing.Imaging.ImageCodecInfo TicketJpegEncoder
+        {
+            get
+            {
+                foreach (var codec in System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders())
+                {
+                    if (codec.FormatID == System.Drawing.Imaging.ImageFormat.Jpeg.Guid) return codec;
+                }
+                return null;
+            }
+        }
+
+        // 把源图等比缩放到最长边不超过 TicketMaxEdge，并绘制到白底 24 位位图上。
+        // 合成白底是为了防止带透明通道的截图（RGBA）在 JPEG 中把透明像素编成黑块。
+        private static Bitmap PrepareTicketBitmap(Image img)
+        {
+            int srcW = img.Width;
+            int srcH = img.Height;
+            int maxEdge = Math.Max(srcW, srcH);
+
+            double scale = maxEdge > TicketMaxEdge ? (double)TicketMaxEdge / maxEdge : 1.0;
+            int w = Math.Max(1, (int)Math.Round(srcW * scale));
+            int h = Math.Max(1, (int)Math.Round(srcH * scale));
+
+            var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.White);
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
+                using var attrs = new System.Drawing.Imaging.ImageAttributes();
+                attrs.SetWrapMode(System.Drawing.Drawing2D.WrapMode.TileFlipXY);
+                g.DrawImage(img, new Rectangle(0, 0, w, h), 0, 0, srcW, srcH, GraphicsUnit.Pixel, attrs);
+            }
+            return bmp;
         }
 
         // “取消”：放弃未保存改动，从数据库重新读取票据，退回查看态（复选框取消勾选、显示明细）。
@@ -3294,6 +4055,7 @@ namespace SporteryForFun
             }
             _ticketEditImages.RemoveAt(_ticketEditIndex);
             _ticketEditIsNew.RemoveAt(_ticketEditIndex);
+            _ticketEditPaths.RemoveAt(_ticketEditIndex);   // 【新增】路径同步移除，保证三者下标始终对齐
 
             if (_ticketEditImages.Count == 0) _ticketEditIndex = -1;
             else if (_ticketEditIndex >= _ticketEditImages.Count) _ticketEditIndex = _ticketEditImages.Count - 1;
@@ -3320,17 +4082,25 @@ namespace SporteryForFun
                 btnDeleteRecord.Visible = true;
                 btnDeleteRecord.Enabled = true;
                 btnDeleteRecord.BackColor = Color.Firebrick;
+
+                // 【新增】恢复被隐藏的“◀ / ▶”记录切换箭头（明细编辑态下箭头保持可见但置灰，不在此处理）。
+                _btnPrevRecord.Visible = true;
+                _btnNextRecord.Visible = true;
             }
 
             // 释放编辑暂存的新增图片；已保存票据的图片引用同样释放（查看态会重新从磁盘加载）。
             foreach (var img in _ticketEditImages) img?.Dispose();
             _ticketEditImages.Clear();
             _ticketEditIsNew.Clear();
+            _ticketEditPaths.Clear();        // 【新增】退出编辑态一并清空路径缓存
             _ticketEditIndex = -1;
 
             UpdateTicketCheckboxEnabled();
             if (resetCheckbox) SetTicketCheckboxChecked(false);
             SyncAutoScoreTimer();
+
+            // 【新增】退出票据编辑态后按当前位置恢复两个导航箭头的可用状态。
+            UpdateRecordNavButtons();
         }
 
         // 编辑态翻页（与查看态区分，操作暂存列表）。

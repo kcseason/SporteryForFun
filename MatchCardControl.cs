@@ -304,7 +304,9 @@
                     // 显示实线边框（原来用 None 导致编辑框无边框）
                     BorderStyle = BorderStyle.FixedSingle,
                     Visible = false,
-                    Margin = new Padding(0),
+                    // 右边距 8：编辑框在赔率列单元格内由表格布局引擎拉伸，
+                    // Margin.Right 会让它自动收缩到“赔率列宽 - 8”，与右边框隔开一点距离。
+                    Margin = new Padding(0, 0, 4, 0),
                     // 不用 Dock=Fill：原生单行 TextBox 文字基线天然偏上、无法垂直居中，
                     // 改为固定高度 + 左右锚定，在单元格内垂直居中，宽度仍随格子伸缩。
                     Anchor = AnchorStyles.Left | AnchorStyles.Right
@@ -370,11 +372,18 @@
         // 右侧留 6px 与原赔率文字的右边距对齐；宽度随单元格伸缩（配合左右锚定）。
         private void LayoutOddsBox(TextBox box, TableLayoutPanel inner)
         {
-            const int rightGap = 6;
-            int cellW = inner.ClientSize.Width > 0 ? inner.ClientSize.Width : inner.Width;
+            const int rightGap = 8;
+            // inner 是“标题列(100%) + 赔率列(绝对宽)”的两列布局，编辑框独占赔率列(第 1 列)。
+            // 必须取赔率列自身的宽度与左缘，直接用 inner 总宽会把标题列也算进去。
+            int col = box.Parent == inner ? inner.GetColumn(box) : 1;
+            if (col < 0) col = 1;
+            int[] widths = inner.GetColumnWidths();
+            int cellW = (widths != null && col < widths.Length) ? widths[col] : 78;
+            int cellLeft = 0;
+            for (int i = 0; i < col && i < widths.Length; i++) cellLeft += widths[i];
             int cellH = inner.ClientSize.Height > 0 ? inner.ClientSize.Height : inner.Height;
             int h = box.PreferredHeight > 0 ? box.PreferredHeight : 20;
-            box.Left = 0;
+            box.Left = cellLeft;
             box.Width = Math.Max(20, cellW - rightGap);
             box.Top = Math.Max(0, (cellH - h) / 2);
             box.Height = h;
@@ -541,12 +550,41 @@
             _txtAwayScore.Text = MatchData.AwayScore?.ToString() ?? "";
             _isUpdatingUI = false;
 
+            // 【新增】时间文本同步：明细编辑态下比赛时间由覆盖输入框就地改写 MatchData.MatchTime，
+            // 退出编辑（保存 / 取消）后必须把新值回写到只读时间标签，否则界面上仍是编辑前的旧时间。
+            _lblTime.Text = FormatTimeForEdit(MatchData.MatchTime);
+
             // 更新布局和未中赔率的置灰状态
             ArrangeTeams(_pnlTeams);
             UpdateOddsGreyedOutState();
 
             // 【新增】若处于明细编辑态，同步刷新时间/让球/赔率覆盖输入框的显示值。
             if (_isDetailEditable) SyncEditBoxesFromData();
+        }
+
+        // 【新增】在既有卡片实例上换绑一条比赛数据并整体刷新显示。
+        // 供主窗体“取消修改”使用：把卡片换回数据库里的原始数据即可，无需销毁并重建卡片控件，
+        // 从而避免整块重建造成的闪烁与卡顿。
+        // 注意：必须在 SetDetailEditable(false) 之后调用——编辑态下 6 个赔率 Label 被移出单元格，
+        // BindData 会按格子取 Label，若仍处于编辑态会取到编辑框而抛出类型转换错误。
+        public void RebindData(MatchModel match)
+        {
+            if (match == null) return;
+
+            MatchData = match;
+            _periodText = (match.Period ?? string.Empty).Trim();
+
+            // 先清空比分文本，避免新数据比分为空时残留上一场的比分。
+            _isUpdatingUI = true;
+            _txtHomeScore.Text = string.Empty;
+            _txtAwayScore.Text = string.Empty;
+            _isUpdatingUI = false;
+
+            // 重新绑定队名/排名/时间/联赛底色/比分/6 个赔率与未中赔率置灰状态。
+            BindData();
+
+            // 让球圆圈按新数据重绘（圆圈文字为延迟读取，见 drawCircle）。
+            _pnlGoalCell?.Invalidate();
         }
 
         // 【新增】把 MatchData 的时间/让球/6 个赔率回填到编辑框（用 _isLoadingEditValues 抑制联动）。
@@ -639,7 +677,10 @@
             oddsTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33F));
 
             // 绘制“0”和“让球数”圆圈的方法；hiddenFunc 返回 true 时跳过绘制（编辑态由输入框接管）。
-            Action<Panel, string, Func<Color>, Func<bool>> drawCircle = (p, text, getBgColor, hiddenFunc) =>
+            // 【修改】圆圈文字改为延迟读取（Func<string>）：编辑态改过的让球数退出编辑后能立即显示，
+            // 不再停留在初始化时的旧文本；字体改用 UiFonts 缓存，避免每次重绘都新建 Font 句柄。
+            Font circleFont = UiFonts.Get("微软雅黑", 10F, FontStyle.Bold);
+            Action<Panel, Func<string>, Func<Color>, Func<bool>> drawCircle = (p, getText, getBgColor, hiddenFunc) =>
             {
                 p.Paint += (s, e) =>
                 {
@@ -648,18 +689,17 @@
                     int circleSize = 24;
                     Rectangle rect = new Rectangle((p.Width - circleSize) / 2, (p.Height - circleSize) / 2, circleSize, circleSize);
                     using (Brush bgBrush = new SolidBrush(getBgColor())) e.Graphics.FillEllipse(bgBrush, rect);
-                    using (Font f = new Font("微软雅黑", 10F, FontStyle.Bold))
                     using (Brush textBrush = new SolidBrush(Color.White))
                     {
                         StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                        e.Graphics.DrawString(text, f, textBrush, new RectangleF(0, 0, p.Width, p.Height), sf);
+                        e.Graphics.DrawString(getText() ?? string.Empty, circleFont, textBrush, new RectangleF(0, 0, p.Width, p.Height), sf);
                     }
                 };
             };
 
             // 第一行左侧 "0"
             Panel pnlZero = new Panel { Name = "pnlZero", Dock = DockStyle.Fill, BackColor = ColorTranslator.FromHtml("#EDEDED") };
-            drawCircle(pnlZero, "0", () => Color.Gray, null);
+            drawCircle(pnlZero, () => "0", () => Color.Gray, null);
             oddsTable.Controls.Add(pnlZero, 0, 0);
 
             // 第一行胜平负
@@ -672,7 +712,7 @@
 
             // 第二行左侧 "让球数"
             _pnlGoalCell = new Panel { Name = "pnlGoalContainer", Dock = DockStyle.Fill, BackColor = ColorTranslator.FromHtml("#EDEDED") };
-            drawCircle(_pnlGoalCell, MatchData.GoalLine, () =>
+            drawCircle(_pnlGoalCell, () => MatchData.GoalLine, () =>
             {
                 if (string.IsNullOrEmpty(MatchData.GoalLine) || MatchData.GoalLine == "0" || MatchData.GoalLine == "-") return Color.Silver;
                 if (MatchData.GoalLine.StartsWith("-")) return Color.DeepPink;
@@ -801,7 +841,10 @@
             Panel pnl = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Cursor = IsReadOnly ? Cursors.Default : Cursors.Hand, Margin = new Padding(0) };
             TableLayoutPanel innerLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0), Padding = new Padding(0), BackColor = Color.Transparent };
             innerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            innerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60F));
+            // 赔率列由 60 加宽到 78：编辑态的赔率输入框独占该列，列宽即编辑框的最大可用宽度
+            // （再减去 Margin.Right 8px 的右边距）。
+            // 只读态赔率文字右对齐、右边距 10px，位置不受列宽变化影响。
+            innerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 78F));
 
             Label lblTitle = new Label { Text = title, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = textFont, ForeColor = Color.Black, BackColor = Color.Transparent, Padding = new Padding(15, 0, 0, 0), AutoSize = false, Margin = new Padding(0) };
             Label lblOdds = new Label { Name = labelName, Text = "-", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, Font = oddsFont, ForeColor = Color.Black, BackColor = Color.Transparent, Padding = new Padding(0, 0, 10, 0), AutoSize = false, Margin = new Padding(0) };

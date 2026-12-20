@@ -162,32 +162,6 @@ namespace SporteryForFun
             if (teamNameList.TryGetValue(localName, out var value) && value.Contains(thirdName))
                 return true;
 
-            //// 【修复】原写法因 && 优先级高于 || 导致中间项恒为假、特例匹配失效且不对称
-            ////（甚至会把任意一方是 "RB莱比锡" 的情况都判为命中）。改为“两队名指向同一支球队”的对称判断，并忽略大小写。
-            //bool IsLeipzig(string s) => s.Equals("莱比锡红牛", StringComparison.OrdinalIgnoreCase) || s.Equals("RB莱比锡", StringComparison.OrdinalIgnoreCase);
-            //bool IsManUtd(string s) => s.Equals("曼彻斯特联", StringComparison.OrdinalIgnoreCase) || s.Equals("曼联", StringComparison.OrdinalIgnoreCase);
-            //bool IsAerweika(string s) => s.Equals("阿尔维卡", StringComparison.OrdinalIgnoreCase) || s.Equals("艾华卡", StringComparison.OrdinalIgnoreCase);
-            //bool IsMoleilunsi(string s) => s.Equals("摩雷伦斯", StringComparison.OrdinalIgnoreCase) || s.Equals("莫雷拉人", StringComparison.OrdinalIgnoreCase);
-            //bool IsPutaoyatiyu(string s) => s.Equals("葡萄牙体育", StringComparison.OrdinalIgnoreCase) || s.Equals("里斯本竞技", StringComparison.OrdinalIgnoreCase);
-            //bool IsNananpudun(string s) => s.Equals("南安普顿", StringComparison.OrdinalIgnoreCase) || s.Equals("南安普敦", StringComparison.OrdinalIgnoreCase);
-            //bool IsQiaozhiluoniya(string s) => s.Equals("乔治罗尼亚", StringComparison.OrdinalIgnoreCase) || s.Equals("比亚韦斯托克", StringComparison.OrdinalIgnoreCase);
-            //bool IsShengjilianhe(string s) => s.Equals("圣吉尔联合", StringComparison.OrdinalIgnoreCase) || s.Equals("圣吉罗斯", StringComparison.OrdinalIgnoreCase);
-            //bool IsDuliansi(string s) => s.Equals("托林斯", StringComparison.OrdinalIgnoreCase) || s.Equals("杜连斯", StringComparison.OrdinalIgnoreCase);
-            //bool IsQingshuigudong(string s) => s.Equals("清水鼓动", StringComparison.OrdinalIgnoreCase) || s.Equals("清水心跳", StringComparison.OrdinalIgnoreCase);
-            //bool IsShenhushengli(string s) => s.Equals("神户胜利", StringComparison.OrdinalIgnoreCase) || s.Equals("神户胜利船", StringComparison.OrdinalIgnoreCase);
-            //if ((IsLeipzig(cleanLocal) && IsLeipzig(cleanThird)) ||
-            //    (IsManUtd(cleanLocal) && IsManUtd(cleanThird)) ||
-            //   (IsAerweika(cleanLocal) && IsAerweika(cleanThird)) ||
-            //   (IsMoleilunsi(cleanLocal) && IsMoleilunsi(cleanThird)) ||
-            //   (IsPutaoyatiyu(cleanLocal) && IsPutaoyatiyu(cleanThird)) ||
-            //   (IsNananpudun(cleanLocal) && IsNananpudun(cleanThird)) ||
-            //   (IsQiaozhiluoniya(cleanLocal) && IsQiaozhiluoniya(cleanThird)) ||
-            //   (IsDuliansi(cleanLocal) && IsDuliansi(cleanThird)) ||
-            //   (IsQingshuigudong(cleanLocal) && IsQingshuigudong(cleanThird)) ||
-            //   (IsShenhushengli(cleanLocal) && IsShenhushengli(cleanThird)) ||
-            //   (IsShengjilianhe(cleanLocal) && IsShengjilianhe(cleanThird)))
-            //    return true;
-
             return ((cleanLocal.Contains(cleanThird) || cleanThird.Contains(cleanLocal)) && (!cleanThird.Equals(cleanLocal + "女足")));
         }
 
@@ -264,8 +238,11 @@ namespace SporteryForFun
                             // 宽松匹配：去除空格，互相包含即视为同一支队（适应“曼城”与“曼彻斯特城”等情况）
                             string localHome = m.HomeTeamName?.Trim() ?? "";
                             string localAway = m.AwayTeamName?.Trim() ?? "";
+                            string localHomeAbb = m.AwayTeamAbbName?.Trim() ?? "";
+                            string localAwayAbb = m.AwayTeamAbbName?.Trim() ?? "";
 
-                            return IsTeamMatch(localHome, thirdHome, teamNameList) && IsTeamMatch(localAway, thirdVisit, teamNameList);
+                            return ((IsTeamMatch(localHome, thirdHome, teamNameList) || IsTeamMatch(localHomeAbb, thirdHome, teamNameList)) &&
+                                        (IsTeamMatch(localAway, thirdVisit, teamNameList) || IsTeamMatch(localAwayAbb, thirdVisit, teamNameList)));
                         });
 
                         if (matchedModel != null)

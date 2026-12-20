@@ -90,6 +90,10 @@
             _grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Color.FromArgb(230, 230, 230);
             _grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = Color.Black;
 
+            // 表头禁止文字换行：列宽偏紧时表头文字默认会被拆成多行（如“序号”竖排成两行），
+            // 在 34 px 表头高度下第二行会被裁掉而显示不全，这里统一强制单行显示。
+            _grid.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
+
             // 数据行高：默认行高偏矮（约 22 px），10pt 中文字体下各行显得拥挤、文字上下易被裁剪；
             // 这里统一加高到 32 px，与上方 34 px 的表头保持协调。由于上面已设 AllowUserToResizeRows = false，
             // 用户无法拖拽改变行高，故此处设的 32 px 即为最终行高，需要更矮/更高时改这一个数字即可。
@@ -98,7 +102,11 @@
             // 利用反射开启双缓冲，减少编辑/滚动时的闪烁（与本项目其它表格控件的处理一致）。
             typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.SetValue(_grid, true, null);
 
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = ColSeq, HeaderText = "序号", ReadOnly = true, FillWeight = 8, SortMode = DataGridViewColumnSortMode.NotSortable });
+            // 序号列改为固定宽度（64 px），不参与其余四列的 Fill 比例分配。
+            // 原先五列都用 Fill 时，序号列权重最小（8%），窗体“最大化→还原”触发重新布局的过程中
+            // 会被压到过窄，表头“序号”两个字被迫换行竖排、第二字又被 34 px 表头高度裁掉，出现显示不全。
+            // 固定宽度后该列宽度在任何窗口尺寸下都恒定，问题从根上消除。
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = ColSeq, HeaderText = "序号", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.None, Width = 64, MinimumWidth = 64, SortMode = DataGridViewColumnSortMode.NotSortable });
             _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = ColLeague, HeaderText = "联赛", FillWeight = 18, SortMode = DataGridViewColumnSortMode.NotSortable });
             _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = ColZucai, HeaderText = "足彩球队", FillWeight = 25, SortMode = DataGridViewColumnSortMode.NotSortable });
             _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = ColThird1, HeaderText = "第三方球队1", FillWeight = 25, SortMode = DataGridViewColumnSortMode.NotSortable });
