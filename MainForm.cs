@@ -10,6 +10,7 @@ namespace SporteryForFun
     using System.Text.Json;
     using System.Threading.Tasks;
     using System.Windows.Forms;
+    using System.IO;
     // 主窗体：负责整体界面布局、控件事件绑定与业务流程编排；算法/数据访问/OCR/AI 脚本均已抽离到独立辅助类。
     /// <summary>
     /// 主窗体：只负责整体界面布局、控件事件绑定与业务流程编排。
@@ -188,15 +189,18 @@ namespace SporteryForFun
         private const int TicketMaxEdge = 2400;
         // 计算器窗体单例：已打开时重复点击只前置激活，避免弹出多个实例。
         private CalculatorForm _calculatorForm;
-        // ------ 右侧明细：后台自动获取比分（仅“进行中”的记录，每 1 分钟一次）------
-        // 后台自动获取比分的定时器（1 分钟一次）。
-        private System.Windows.Forms.Timer _autoScoreTimer;
-        // 是否正在执行一次自动取分，用于防重入。
-        private bool _isAutoFetchingScores = false;
-        // 取分进行中被请求“立即刷新”的记录，结束后补刷一次。
-        private HistoryModel _pendingImmediateTarget; // 上一次获取未结束期间被请求补刷的记录
-        // 自动获取比分的时间间隔（毫秒），即 1 分钟。
-        private const int AutoScoreIntervalMs = 60000; // 自动获取比分的时间间隔：1 分钟
+        // ------ 右侧明细：比分订阅（仅“进行中”的记录，按比赛时段自适应取数）------
+        // 比分订阅中心：订阅注册 + 自适应调度 + 按场取数 + 变化才通知，
+        // 取代原先“每 1 分钟拉取整日列表”的盲轮询定时器。
+        private readonly ScoreSubscriptionHub _scoreHub = new ScoreSubscriptionHub();
+        // 订阅时段提前量：开球前 5 分钟开始取数。
+        private const int ScoreWindowLeadMinutes = 5;
+        // 订阅时段后延量：开球后 135 分钟（覆盖下半场与补时）停止取数。
+        private const int ScoreWindowTailMinutes = 135;
+        // 无法解析开球时刻时的兜底时段起始时刻（当日 12:00 起）。
+        private const int ScoreWindowFallbackStartHour = 12;
+        // 无法解析开球时刻时的兜底时段长度（当日 12:00 至次日 06:00，共 18 小时）。
+        private static readonly TimeSpan ScoreWindowFallbackSpan = TimeSpan.FromHours(18);
 
         // ------ 全局等待层（“数据载入中……”缓冲界面）------
         // 覆盖整个窗体客户区（含顶部工具栏）：点击“竞猜场次 / 任选9场 / 选号记录”或底部“刷新”时显示，
@@ -237,6 +241,8 @@ namespace SporteryForFun
         private Panel contentPanel;
         // 内嵌浏览器控件，用于与 AI 网页交互。
         private WebView2 webView;
+        // 【新增】WebView2 运行环境（用户数据目录已重定向到 %LocalAppData%），供异步初始化复用。
+        private Microsoft.Web.WebView2.Core.CoreWebView2Environment _coreWebView2Environment;
         // 资讯面板（阵容/战绩/排名）。
         private Panel infoPanel;
         // 资讯面板标题（当前比赛）。
@@ -325,6 +331,9 @@ namespace SporteryForFun
         {
             InitializeUI();
             this.Load += MainForm_Load;
+
+            // 【新增】订阅中心：比分发生变化时回到 UI 线程刷新界面（取代原先的 1 分钟轮询定时器）。
+            _scoreHub.ScoreChanged += OnScoreBatch;
         }
 
         #region 2. UI 初始化
@@ -376,7 +385,7 @@ namespace SporteryForFun
                 // triggerImmediateFetch 传 false：首轮比分改由下方 await 统一等待，
                 // 避免 ShowRecordsList 内部再各自触发一次“发射即忘”的取分，造成重复请求。
                 ShowRecordsList(false);
-                await AutoFetchScoresIfNeededAsync();
+                await FetchScoresOnceForRecordsAsync();
             });
             btnAITemplate.Click += (s, e) => ShowAITemplateEditor();
             btnCalculator.Click += (s, e) => OpenCalculator();
@@ -446,7 +455,9 @@ namespace SporteryForFun
                     SwitchAIPlatform(AIPlatform.DeepSeek);
                 }
             };
-            try { webView.EnsureCoreWebView2Async(null); } catch { }
+            // 【修改】改由 InitializeWebView2Async 异步创建环境并初始化：用户数据目录重定向到 LocalAppData，
+            // 不再在 exe 同目录生成“SporteryForFun.exe.WebView2”缓存文件夹（实测已达 500MB 以上）。
+            _ = InitializeWebView2Async();
             contentPanel.Controls.Add(webView);
 
             // 【新增】WebView2 异步呈现期间的占位提示：与 webView 同区域、同样 Fill 停靠，
@@ -568,6 +579,40 @@ namespace SporteryForFun
             }
         }
 
+        // 【新增】创建 WebView2 运行环境并把用户数据目录重定向到 %LocalAppData%。
+        // 这样做是为了不在 exe 同目录生成“SporteryForFun.exe.WebView2”：它是浏览器缓存与会话数据，
+        // 不是程序本体，实测可涨到 500MB 以上，拷贝部署时既笨重、带走与否又两难。
+        // CreateAsync 首个参数传 null 表示继续使用系统安装的 Evergreen 内核；
+        // 若改为随程序分发的固定版本内核，把其目录传入即可。
+        private async Task InitializeWebView2Async()
+        {
+            try
+            {
+                string userDataFolder = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "SporteryForFun", "WebView2");
+                Directory.CreateDirectory(userDataFolder);
+                _coreWebView2Environment =
+                    await Microsoft.Web.WebView2.Core.CoreWebView2Environment.CreateAsync(null, userDataFolder);
+                var environment = _coreWebView2Environment;
+                if (InvokeRequired)
+                {
+                    // 续体若落在非 UI 线程，则切回 UI 线程再初始化控件
+                    // （EnsureCoreWebView2Async 必须在 UI 线程调用）。
+                    BeginInvoke(new Action(() => { try { webView.EnsureCoreWebView2Async(environment); } catch { } }));
+                }
+                else
+                {
+                    await webView.EnsureCoreWebView2Async(environment);
+                }
+            }
+            catch
+            {
+                // 环境创建失败（如系统未安装 WebView2 Runtime）时静默降级：仅“分析”页不可用，
+                // 其余功能不受影响，也不抛出异常打断窗体初始化。
+            }
+        }
+
         // 统一的“显示等待层 → 执行加载 → 撤下等待层”包装。
         /// <summary>
         /// 在等待层下执行一段加载逻辑：先显示等待层并立即绘制，再执行体内（同步或异步）的数据加载，
@@ -640,7 +685,7 @@ namespace SporteryForFun
 
             // 【修改】右侧面板切换后重新评估后台自动获取比分的运行条件：
             // 切回 AI 分析或资讯面板时明细界面隐藏，定时更新会自动停止。
-            SyncAutoScoreTimer();
+            SyncScoreSubscription();
         }
 
         // 等待层撤下后，按“期望显示的右侧面板”真正恢复显示（核心是 WebView2）。
@@ -2321,15 +2366,15 @@ namespace SporteryForFun
 
         #region 3. 左侧选号面板交互与计算 (金额、过关、倍数)
 
-        // 窗体加载：仅做窗体关闭时的兜底处理；后台取分定时器交由 SyncAutoScoreTimer 按需启停。
+        // 窗体加载：仅做窗体关闭时的兜底处理；比分订阅交由 SyncScoreSubscription 按需启停。
         private async void MainForm_Load(object sender, EventArgs e)
         {
             splitContainer.SplitterDistance = 730;
 
             // 【修改】不再在窗体加载时就启动后台定时器：只有打开“选号记录”页面、选中某条“进行中”的记录
-            // 并使右侧明细界面显示后，自动获取比分才有意义；启停统一交给 SyncAutoScoreTimer() 按需控制。
+            // 并使右侧明细界面显示后，订阅取分才有意义；启停统一交给 SyncScoreSubscription() 按需控制。
             // 这里只保留窗口关闭时的兜底停止。
-            this.FormClosing += (s2, e2) => { StopAutoScoreTimer(); StopRightPanelRevealTimer(); };
+            this.FormClosing += (s2, e2) => { _scoreHub.Unsubscribe(); _scoreHub.Dispose(); StopRightPanelRevealTimer(); };
 
             // 【修复】async void 事件处理器统一兜底，避免异常逃逸导致进程崩溃
             try
@@ -3309,9 +3354,9 @@ namespace SporteryForFun
                 // 实现“刷新好了再显示”，避免切换记录时逐帧闪烁。
                 EndDetailBulkUpdate();
 
-                // 【修改】只有“进行中”的记录才需要自动获取比分：选中记录后立刻取一次，
-                // 之后由定时器按 1 分钟周期更新；非“进行中”的记录则停止定时器。
-                SyncAutoScoreTimer(fetchImmediately);
+                // 【修改】只有“进行中”的记录才需要订阅比分：选中记录后注册订阅并立刻取一次，
+                // 之后由订阅中心在比赛时段内按秒级间隔更新；非“进行中”的记录则注销订阅。
+                SyncScoreSubscription(fetchImmediately);
 
                 // 【新增】刷新顶部“上一条 / 下一条”箭头的可用状态（首条禁用◀、末条禁用▶）。
                 UpdateRecordNavButtons();
@@ -3359,7 +3404,7 @@ namespace SporteryForFun
             _isEditingRecord = true;
 
             // 【修改】进入修改模式后停止后台自动获取比分，只做单纯的编辑
-            SyncAutoScoreTimer();
+            SyncScoreSubscription();
 
             btnEditRecord.Visible = false;
             _btnEditTicket.Visible = false;
@@ -4144,7 +4189,7 @@ namespace SporteryForFun
             SetSummaryEditState(false);
 
             // 恢复后台自动取分的按需启停
-            SyncAutoScoreTimer(false);
+            SyncScoreSubscription(false);
 
             // 【新增】退出编辑态后按当前位置恢复两个导航箭头的可用状态。
             UpdateRecordNavButtons();
@@ -4490,7 +4535,7 @@ namespace SporteryForFun
             _ticketViewPanel.BringToFront();
             PositionTicketNavButtons();
             RenderTicketEdit();
-            SyncAutoScoreTimer();
+            SyncScoreSubscription();
         }
 
         // 渲染票据编辑态当前图片与导航/删除按钮状态。
@@ -4927,7 +4972,7 @@ namespace SporteryForFun
 
             UpdateTicketCheckboxEnabled();
             if (resetCheckbox) SetTicketCheckboxChecked(false);
-            SyncAutoScoreTimer();
+            SyncScoreSubscription();
 
             // 【新增】退出票据编辑态后按当前位置恢复两个导航箭头的可用状态。
             UpdateRecordNavButtons();
@@ -4973,27 +5018,137 @@ namespace SporteryForFun
         #endregion
 
 
-        // 启动后台自动取分定时器（按需创建，间隔 1 分钟）。
+        // 按需同步比分订阅（统一入口）：条件满足才订阅（订阅后立即取一轮），否则注销；订阅数为 0 时不发任何请求。
         /// <summary>
-        /// 启动后台自动获取比分定时器（每 1 分钟触发一次）。
+        /// 按需同步比分订阅（统一入口），取代原先“每 1 分钟盲轮询整日列表”的定时器：
+        /// 满足条件才订阅，不满足即注销；闲置（切页/完赛/编辑态）时零请求、零占用。
         /// </summary>
-        private void StartAutoScoreTimer()
+        /// <param name="fetchImmediately">
+        /// 兼容既有调用点保留的参数：订阅中心在 Subscribe 后本身会立即取一轮，故此处不再单独触发。
+        /// </param>
+        private void SyncScoreSubscription(bool fetchImmediately = false)
         {
-            if (_autoScoreTimer == null)
+            if (!ShouldAutoFetchScores())
             {
-                _autoScoreTimer = new System.Windows.Forms.Timer { Interval = AutoScoreIntervalMs };
-                _autoScoreTimer.Tick += async (s, e) => await AutoFetchScoresIfNeededAsync();
+                _scoreHub.Unsubscribe();
+                return;
             }
-            _autoScoreTimer.Start();
+
+            _scoreHub.Subscribe(
+                _currentDetailRecord.Id,
+                ComputeScoreWindowStart(_currentDetailRecord),
+                ComputeScoreWindowEnd(_currentDetailRecord),
+                BuildScoreSubscriptionItems(_currentDetailRecord));
         }
 
-        // 停止后台自动取分定时器。
-        /// <summary>
-        /// 停止后台自动获取比分定时器。
-        /// </summary>
-        private void StopAutoScoreTimer()
+        // 订阅时段起点：记录中各场最早开球时刻向前 5 分钟；无法解析开球时刻则退回兜底时段。
+        private static DateTime ComputeScoreWindowStart(HistoryModel record)
         {
-            if (_autoScoreTimer != null) _autoScoreTimer.Stop();
+            DateTime? earliest = GetEarliestKickoff(record);
+            if (earliest.HasValue) return earliest.Value.AddMinutes(-ScoreWindowLeadMinutes);
+            return GetRecordBaseDate(record).AddHours(ScoreWindowFallbackStartHour);
+        }
+
+        // 订阅时段终点：记录中各场最晚开球时刻向后 135 分钟（覆盖下半场与补时）；无法解析则退回兜底时段。
+        private static DateTime ComputeScoreWindowEnd(HistoryModel record)
+        {
+            DateTime? latest = GetLatestKickoff(record);
+            if (latest.HasValue) return latest.Value.AddMinutes(ScoreWindowTailMinutes);
+            return GetRecordBaseDate(record).AddHours(ScoreWindowFallbackStartHour).Add(ScoreWindowFallbackSpan);
+        }
+
+        // 记录中最早的开球时刻：任一解析失败只忽略该场。
+        private static DateTime? GetEarliestKickoff(HistoryModel record)
+        {
+            DateTime? best = null;
+            if (record?.matchModels == null) return null;
+            foreach (var m in record.matchModels)
+            {
+                DateTime? k = ParseKickoff(m);
+                if (k.HasValue && (!best.HasValue || k.Value < best.Value)) best = k;
+            }
+            return best;
+        }
+
+        // 记录中最晚的开球时刻：任一解析失败只忽略该场。
+        private static DateTime? GetLatestKickoff(HistoryModel record)
+        {
+            DateTime? best = null;
+            if (record?.matchModels == null) return null;
+            foreach (var m in record.matchModels)
+            {
+                DateTime? k = ParseKickoff(m);
+                if (k.HasValue && (!best.HasValue || k.Value > best.Value)) best = k;
+            }
+            return best;
+        }
+
+        // 解析单场开球时刻：日期串自带时分则直接采用，否则取 MatchTime（形如 "22:00"）；两者都无返回 null。
+        private static DateTime? ParseKickoff(MatchModel m)
+        {
+            if (m == null) return null;
+
+            DateTime parsed;
+            if (!TryParseMatchDate(m.MatchDate, out parsed)) return null;
+
+            // 日期串本身已含时分（如 "2025-12-13T20:00"），直接采用
+            if (parsed.TimeOfDay > TimeSpan.Zero) return parsed;
+
+            string t = (m.MatchTime ?? string.Empty).Trim();
+            if (t.Length == 0) return null;
+
+            TimeSpan ts;
+            if (!TimeSpan.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out ts)) return null;
+            if (ts < TimeSpan.Zero || ts >= TimeSpan.FromHours(48)) return null;   // 非法的“时刻”值一律忽略
+            return parsed.Date.Add(ts);
+        }
+
+        // 解析比赛日期：兼容 "2025-12-13"、"2025/12/13"、"2025-12-13 20:00" 等写法。
+        private static bool TryParseMatchDate(string raw, out DateTime date)
+        {
+            date = DateTime.MinValue;
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+            return DateTime.TryParse(
+                raw.Trim().Replace('/', '-'),
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None,
+                out date);
+        }
+
+        // 兜底基准日：记录内任一可解析的比赛日期；都不可解析则退回记录的保存日。
+        private static DateTime GetRecordBaseDate(HistoryModel record)
+        {
+            if (record?.matchModels != null)
+            {
+                foreach (var m in record.matchModels)
+                {
+                    DateTime d;
+                    if (TryParseMatchDate(m.MatchDate, out d)) return d.Date;
+                }
+            }
+            if (record != null) return record.SavedTime.Date;
+            return DateTime.Today;
+        }
+
+        // 构建订阅项：把记录内场次转成“日期 + 主客队名”，同一场只订阅一次。
+        private static List<ScoreSubscriptionItem> BuildScoreSubscriptionItems(HistoryModel record)
+        {
+            var list = new List<ScoreSubscriptionItem>();
+            if (record?.matchModels == null) return list;
+
+            foreach (var m in record.matchModels)
+            {
+                DateTime d;
+                if (!TryParseMatchDate(m.MatchDate, out d)) continue;
+
+                string dateKey = d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                string home = m.HomeTeamName ?? string.Empty;
+                string away = m.AwayTeamName ?? string.Empty;
+                if (list.Any(x => x.Date == dateKey && x.Home == home && x.Away == away)) continue;
+
+                list.Add(new ScoreSubscriptionItem { Date = dateKey, Home = home, Away = away });
+            }
+            return list;
         }
 
         // 判断当前是否满足后台自动取分条件（记录页可见 + 明细显示 + 记录进行中 + 非编辑态）。
@@ -5018,52 +5173,6 @@ namespace SporteryForFun
             if (recordDetailPanel == null || !recordDetailPanel.Visible) return false;   // 右侧明细界面未显示
             if (!IsRecordInProgress(_currentDetailRecord)) return false;                 // 只处理“进行中”的记录
             return true;
-        }
-
-        // 统一入口：满足条件则启动（可选立即取一次），否则停止定时器。
-        /// <summary>
-        /// 按需同步后台自动获取比分定时器的运行状态（统一入口）：
-        /// 满足条件才启动，不满足则彻底停止，避免在无关页面白白空跑。
-        /// </summary>
-        /// <param name="fetchImmediately">
-        /// 确认需要运行时是否立刻获取一次（例如刚选中某条记录）；立即获取之后仍由定时器按 1 分钟周期继续更新。
-        /// </param>
-        private void SyncAutoScoreTimer(bool fetchImmediately = false)
-        {
-            if (ShouldAutoFetchScores())
-            {
-                // 条件满足才启动（Start 会重新计时，保证“立即一次 + 之后每分钟”的节奏）
-                StartAutoScoreTimer();
-                if (fetchImmediately) TriggerAutoFetchNow();
-            }
-            else
-            {
-                // 切走页面、明细不再显示、记录已出结果或进入修改模式时，彻底停掉后台更新
-                StopAutoScoreTimer();
-            }
-        }
-
-        // 立即取一次比分；若上一次未结束则记下待补刷记录，待其结束后补刷一次。
-        /// <summary>
-        /// 立即触发一次比分获取。若上一次获取尚未结束，则记下待补刷的记录，
-        /// 等它结束后再补一次，避免连续点击不同记录时“立即获取”被丢弃。
-        /// </summary>
-        private async void TriggerAutoFetchNow()
-        {
-            if (_isAutoFetchingScores)
-            {
-                _pendingImmediateTarget = _currentDetailRecord;
-                return;
-            }
-            // 【修复】async void 方法兜底，异常不再逃逸到 UI 线程
-            try
-            {
-                await AutoFetchScoresIfNeededAsync();
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"立即获取比分失败: {ex.Message}");
-            }
         }
 
         // 单场比赛是否已完赛：必须“已录入比分”且“进程明确为完场/完赛”。
@@ -5146,118 +5255,143 @@ namespace SporteryForFun
             return record.matchModels.Any(m => !IsMatchFinished(m));
         }
 
-        // 定时器回调：条件满足时取最新比分、必要时结算、写库，并就地刷新右侧明细与左侧列表。
-        /// <summary>
-        /// 定时器回调：仅当“右侧明细界面正在显示 + 当前记录处于进行中 + 未处于修改模式”时，
-        /// 自动获取最新比分、保存到数据库并刷新界面。
-        /// </summary>
-        private async Task AutoFetchScoresIfNeededAsync()
+        // 进程文本归一化：纯数字分钟数补撇号（与既有比分获取口径一致），其它原样返回。
+        private static string NormalizePeriodText(string period)
         {
-            // 正在修改中，或上一次获取尚未结束，直接跳过
-            if (_isEditingRecord || _isAutoFetchingScores) return;
+            if (string.IsNullOrEmpty(period)) return string.Empty;
+            int minutes;
+            if (int.TryParse(period, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out minutes) && minutes >= 0)
+                return minutes.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\u2032";
+            return period;
+        }
+
+        // 比分变化后的统一收尾：按“全部场次完赛才结算”的口径计提奖金、写库、刷新右侧明细与左侧列表。
+        /// <summary>
+        /// 比分变化后的统一收尾：结算奖金（仅全部完赛才计提）、保存到数据库，并就地刷新右侧明细与左侧列表。
+        /// “选取记录后首轮取分”与“订阅回调”两条路径共用，保证结算口径完全一致。
+        /// </summary>
+        private void ApplyScoresAndSettle(HistoryModel target)
+        {
+            if (target == null) return;
+
+            // 【口径一致】仅当所有场次都已“完赛”（有比分且进程为完场/完赛）才结算奖金。
+            if (IsRecordFinished(target))
+            {
+                // 任选9场为浮动奖、以开奖公告为准，这里不写虚构金额；竞彩按固定赔率精算。
+                decimal prize = target.IsRx9
+                    ? 0m
+                    : BetCalculator.CalculateExactPrize(recordDetailCardsFlow.Controls.OfType<MatchCardControl>().ToList(), target.CurrentPassType, target.CurrentMultiplier);
+                target.FinalBonus = prize;
+                target.ActualBonus = prize - target.CostMoney;
+            }
+            else
+            {
+                // 尚在进行中：不计提奖金，确保列表/明细状态维持“进行中”
+                target.FinalBonus = 0;
+                target.ActualBonus = -target.CostMoney;
+            }
+
+            // 保存到数据库
+            try
+            {
+                using (var db = new DatabaseHelper<HistoryModel>(DbPath))
+                {
+                    db.Update(target);
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"自动保存比分失败: {ex.Message}");
+            }
+
+            // 刷新右侧明细界面的卡片比分与顶部汇总栏
+            RefreshRecordDetailView(target);
+
+            // 左侧列表若可见，做“就地刷新”：只替换发生变化的这一行并重算统计栏，避免整表重建导致闪烁
+            UpdateRecordRowInPlace(target);
+        }
+
+        // 订阅回调（可能来自后台线程）：把变化比分按主客队名写回模型，再回到 UI 线程结算与刷新。
+        /// <summary>
+        /// 订阅中心回调：仅在比分或进程确实发生变化时被调用。
+        /// 回调可能来自后台线程，统一通过 BeginInvoke 回到 UI 线程后再写模型与刷新界面；
+        /// 若期间用户已切走记录或进入编辑态，则直接丢弃本轮变化。
+        /// </summary>
+        private void OnScoreBatch(ScoreBatch batch)
+        {
+            if (batch == null || batch.Items == null || batch.Items.Count == 0) return;
+            if (!IsHandleCreated) return;
+
+            BeginInvoke(new Action(() =>
+            {
+                HistoryModel target = _currentDetailRecord;
+                if (target == null || target.Id != batch.HistoryId) return;          // 已切到别的记录
+                if (_isEditingRecord || _isEditingTicket) return;                     // 编辑态不自动回填
+                if (recordDetailPanel == null || !recordDetailPanel.Visible) return;  // 明细界面未显示
+
+                // 按“主客队名”匹配写回（只改比分与进程，其余字段不动）
+                bool changed = false;
+                foreach (var item in batch.Items)
+                {
+                    var m = target.matchModels?.FirstOrDefault(x =>
+                    {
+                        bool homeOk = MatchDataService.IsTeamNameMatch(item.Home, x.HomeTeamName ?? string.Empty)
+                                   || MatchDataService.IsTeamNameMatch(item.Home, x.HomeTeamAbbName ?? string.Empty);
+                        bool awayOk = MatchDataService.IsTeamNameMatch(item.Away, x.AwayTeamName ?? string.Empty)
+                                   || MatchDataService.IsTeamNameMatch(item.Away, x.AwayTeamAbbName ?? string.Empty);
+                        return homeOk && awayOk;
+                    });
+                    if (m == null) continue;
+
+                    string period = NormalizePeriodText(item.Period);
+                    if (m.HomeScore != item.HomeScore || m.AwayScore != item.AwayScore || (m.Period ?? string.Empty) != period)
+                    {
+                        m.HomeScore = item.HomeScore;
+                        m.AwayScore = item.AwayScore;
+                        m.Period = period;
+                        changed = true;
+                    }
+                }
+                if (!changed) return;
+
+                ApplyScoresAndSettle(target);
+
+                // 记录已完赛（或明细不再显示）后不再需要订阅，及时注销释放
+                if (!ShouldAutoFetchScores()) _scoreHub.Unsubscribe();
+            }));
+        }
+
+        // “选号记录”页面首轮取分：在等待层下同步取一次当前记录的比分（仅“进行中”的记录需要）。
+        /// <summary>
+        /// “选号记录”页面的首轮取分：保留一次同步取分，用于等待层期间先把最新比分取回；
+        /// 之后的实时更新由订阅中心按场负责。
+        /// </summary>
+        private async Task FetchScoresOnceForRecordsAsync()
+        {
+            if (!ShouldAutoFetchScores()) return;
 
             HistoryModel target = _currentDetailRecord;
             if (target == null) return;
 
-            // 左侧必须停留在“选号记录”页面，且右侧明细界面处于显示状态（即该条选号记录正被选中查看）；
-            // 一旦切离该页面或明细界面不再显示，后台自动获取比分就失去意义。
-            if (!IsRecordsOrRx9PageVisible()) return;
-            if (recordDetailPanel == null || !recordDetailPanel.Visible) return;
-
-            // 只有“进行中”的记录才自动获取比分
-            if (!IsRecordInProgress(target)) return;
-
-            _isAutoFetchingScores = true;
             try
             {
-                // 获取前的比分快照，用于判断本次是否取到新数据
-                var before = target.matchModels.Select(m => (m.HomeScore, m.AwayScore, m.Period)).ToList(); // 【修改】把 Period 一并纳入快照，进程变化时也能刷新显示
+                // 取分前的比分快照，用于判断本次是否取到新数据
+                var before = target.matchModels.Select(m => (m.HomeScore, m.AwayScore, m.Period)).ToList();
 
-                // 自动获取时强制拉取最新数据（不使用本地当日缓存）
+                // 首轮取分强制拉最新数据（不使用本地当日缓存）
                 await MatchDataService.FetchScoresForCurrentRecordAsync(target, _teamAliasCache, useCache: false);
 
-                // 获取过程中界面状态可能已变化（切换面板、进入修改模式或换了记录），需重新确认
-                if (_isEditingRecord || _currentDetailRecord != target) return;
-                if (recordDetailPanel == null || !recordDetailPanel.Visible) return;
+                if (_currentDetailRecord != target) return;
 
+                // 比分与进程都没有变化时无需保存与刷新
                 var after = target.matchModels.Select(m => (m.HomeScore, m.AwayScore, m.Period)).ToList();
-                if (before.SequenceEqual(after)) return; // 比分没有变化，无需保存与刷新
+                if (before.SequenceEqual(after)) return;
 
-                // 【修复】仅当所有场次都已“完赛”（有比分且进程为完场/完赛）才结算奖金；
-                // 比赛进行中接口会持续回填实时比分，此时比分虽齐全但比赛尚未结束，
-                // 必须保持 FinalBonus=0、状态为“进行中”，定时器也会在下一分钟继续跟进，直到真正完赛。
-                if (IsRecordFinished(target))
-                {
-                    decimal prize;
-                    if (target.IsRx9)
-                    {
-                        // 任选9场为浮动奖，无法用固定赔率精算金额：完赛且全中先按“已中奖”标记，
-                        // 金额留 0，明细页提示“以开奖公告为准”；未中按 0 处理。
-                        bool allHit = target.matchModels.All(m =>
-                        {
-                            string r = m.HomeScore == null || m.AwayScore == null
-                                ? null
-                                : (m.HomeScore > m.AwayScore ? "h" : (m.HomeScore == m.AwayScore ? "d" : "a"));
-                            return r != null && m.SelectedHad != null && m.SelectedHad.Contains(r);
-                        });
-                        // 用 -1 作为“已中奖但金额待官方公布”的内部标记？为避免污染统计，统一仍存 0；
-                        // 中奖与否在明细页按比分实时判定，这里不写虚构金额。
-                        prize = 0m;
-                    }
-                    else
-                    {
-                        prize = BetCalculator.CalculateExactPrize(recordDetailCardsFlow.Controls.OfType<MatchCardControl>().ToList(), target.CurrentPassType, target.CurrentMultiplier);
-                    }
-                    target.FinalBonus = prize;
-                    target.ActualBonus = prize - target.CostMoney;
-                }
-                else
-                {
-                    // 尚在进行中：不计提奖金，确保列表/明细状态维持“进行中”
-                    target.FinalBonus = 0;
-                    target.ActualBonus = -target.CostMoney;
-                }
-
-                // 保存到数据库
-                try
-                {
-                    using (var db = new DatabaseHelper<HistoryModel>(DbPath))
-                    {
-                        db.Update(target);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"自动保存比分失败: {ex.Message}");
-                }
-
-                // 刷新右侧明细界面的卡片比分与顶部汇总栏
-                RefreshRecordDetailView(target);
-
-                // 左侧列表若可见，做“就地刷新”：只替换发生变化的这一行并重算统计栏，
-                // 不整表重建，避免每分钟自动取分时左侧列表明显闪烁。
-                UpdateRecordRowInPlace(target);
+                ApplyScoresAndSettle(target);
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"后台自动获取比分失败: {ex.Message}");
-            }
-            finally
-            {
-                _isAutoFetchingScores = false;
-
-                // 【修改】本次更新后重新核对条件：若记录已出结果、明细已隐藏或已进入修改模式，则停止定时器
-                // （条件仍满足时不重启，以免打乱 1 分钟的计时节奏）
-                if (!ShouldAutoFetchScores()) StopAutoScoreTimer();
-
-                // 若在本次获取期间用户又选中了另一条“进行中”的记录，则补一次立即获取，
-                // 避免“点击记录立即刷新”的请求被上一次尚未完成的获取吞掉。
-                var pending = _pendingImmediateTarget;
-                _pendingImmediateTarget = null;
-                if (pending != null && pending == _currentDetailRecord && ShouldAutoFetchScores())
-                {
-                    TriggerAutoFetchNow();
-                }
+                System.Diagnostics.Debug.WriteLine($"首轮获取比分失败: {ex.Message}");
             }
         }
 

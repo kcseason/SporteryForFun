@@ -14,7 +14,13 @@ namespace SporteryForFun
     {
         // ------ 静态资源与缓存 ------
         // 复用的 HttpClient，用于请求比分与积分榜（静态以复用连接）。
-        private static readonly HttpClient _scoreHttpClient = new HttpClient();
+        // 【修改】开启自动解压（gzip/deflate）：球米宝整日列表 JSON 未压缩时约 798KB，
+        // 开启后传输体积约 93KB，自动解压不改动任何解析逻辑，网络传输量降至约八分之一。
+        private static readonly HttpClient _scoreHttpClient = new HttpClient(new HttpClientHandler
+        {
+            AutomaticDecompression = System.Net.DecompressionMethods.GZip
+                                   | System.Net.DecompressionMethods.Deflate
+        });
         // 【修复】当日赛程 JSON 缓存改用线程安全字典，避免 UI 线程与后台线程并发读写时抛异常。
         private static readonly ConcurrentDictionary<string, string> _dailyJsonCache = new ConcurrentDictionary<string, string>();
         // 当日赛程 JSON 缓存的容量上限：超过后清理旧日期，防止长期运行内存无界增长。
@@ -353,6 +359,120 @@ namespace SporteryForFun
                 return null; // 网络失败静默返回 null
             }
         }
+        // ==================== 订阅取数（球米宝单场快照） ====================
+        // 说明：原先记录页靠“每 1 分钟拉取整日列表（约 798KB）”获取即时比分；
+        // 这里补充“按场取数”所需的两个接口——单场快照（约 0.57KB）与每日索引（整日列表仅用于首次绑定 id），
+        // 供 ScoreSubscriptionHub 在比赛时段内按场取数、变化才通知。
+
+        // 单场比分快照：订阅中心比对“是否发生变化”的最小数据单元。
+        /// <summary>
+        /// 球米宝单场比分快照（单场接口约 0.57KB，替代整日 798KB 全量）。
+        /// </summary>
+        public sealed class QiubaoSnapshot
+        {
+            // 球米宝比赛 Id。
+            public int Id { get; set; }
+            // 主队比分；-1 表示接口未给出。
+            public int HomeScore { get; set; } = -1;
+            // 客队比分；-1 表示接口未给出。
+            public int AwayScore { get; set; } = -1;
+            // 比赛进程（如“45′”“完场”）。
+            public string PeriodCn { get; set; } = "";
+            // 比赛状态（“2”=进行中、“3”=完赛）。
+            public string State { get; set; } = "";
+            // 该场比赛数据的最后更新时间，用于判断内容是否变化。
+            public string Update { get; set; } = "";
+        }
+
+        // 每日索引项：整日列表里抽出的“Id + 主客队名”，只用于把本地场次绑定到球米宝 id。
+        /// <summary>
+        /// 球米宝比赛索引项：用于把记录中的场次绑定到单场接口所需的比赛 Id。
+        /// </summary>
+        public sealed class QiubaoIndexItem
+        {
+            public int Id { get; set; }
+            public string Home { get; set; } = "";
+            public string Away { get; set; } = "";
+        }
+
+        // 每日索引缓存：每天只拉一次整日列表，之后全程走单场接口（按日期缓存，避免重复整包请求）。
+        private static readonly ConcurrentDictionary<string, List<QiubaoIndexItem>> _qiubaoIndexCache = new ConcurrentDictionary<string, List<QiubaoIndexItem>>();
+
+        // 按日期与球米宝比赛 Id 拉取单场比分快照（失败静默返回 null，不影响调用方）。
+        /// <summary>
+        /// 拉取单场比分快照。失败（网络异常、字段缺失、非预期 JSON）一律返回 null，由调用方跳过本轮。
+        /// </summary>
+        public static async Task<QiubaoSnapshot> FetchQiubaoMatchAsync(string date, int id)
+        {
+            if (string.IsNullOrEmpty(date) || id <= 0) return null;
+            try
+            {
+                string url = $"https://bifen4pc2.qiumibao.com/json/{date}/{id}.htm";
+                string json = await _scoreHttpClient.GetStringAsync(url);
+                using var doc = JsonDocument.Parse(json);
+                var e = doc.RootElement;
+                if (e.ValueKind != JsonValueKind.Object) return null;
+
+                int h = -1, a = -1;
+                string hs = GetStrOrNumber(e, "home_score") ?? "";
+                string vs = GetStrOrNumber(e, "visit_score") ?? "";
+                if (int.TryParse(hs, NumberStyles.Integer, CultureInfo.InvariantCulture, out int ph)) h = ph;
+                if (int.TryParse(vs, NumberStyles.Integer, CultureInfo.InvariantCulture, out int pv)) a = pv;
+
+                return new QiubaoSnapshot
+                {
+                    Id = id,
+                    HomeScore = h,
+                    AwayScore = a,
+                    PeriodCn = GetStrOrNumber(e, "period_cn") ?? "",
+                    State = GetStrOrNumber(e, "state") ?? "",
+                    Update = GetStrOrNumber(e, "update") ?? ""
+                };
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"获取单场比分失败({id}): {ex.Message}");
+                return null;
+            }
+        }
+
+        // 构建/读取某日的比赛索引：整日列表仅用于首次绑定，之后全程走单场接口。
+        /// <summary>
+        /// 拉取某日全部足球比赛，抽出“Id + 主客队名”作为绑定索引（结果按日期缓存）。
+        /// </summary>
+        public static async Task<List<QiubaoIndexItem>> GetQiubaoIndexAsync(string date)
+        {
+            if (string.IsNullOrEmpty(date)) return new List<QiubaoIndexItem>();
+            if (_qiubaoIndexCache.TryGetValue(date, out var cached)) return cached;
+
+            var items = new List<QiubaoIndexItem>();
+            try
+            {
+                string url = $"https://bifen4pc.qiumibao.com/json/{date}/list.htm";
+                string json = await _scoreHttpClient.GetStringAsync(url);
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("list", out var list) && list.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var m in list.EnumerateArray())
+                    {
+                        if ((GetStrOrNumber(m, "type") ?? "") != "football") continue;
+                        if (!int.TryParse(GetStrOrNumber(m, "id") ?? "", NumberStyles.Integer, CultureInfo.InvariantCulture, out int mid) || mid <= 0) continue;
+
+                        items.Add(new QiubaoIndexItem
+                        {
+                            Id = mid,
+                            Home = GetStrOrNumber(m, "home_team") ?? "",
+                            Away = GetStrOrNumber(m, "visit_team") ?? ""
+                        });
+                    }
+                }
+                _qiubaoIndexCache[date] = items;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"构建比分索引失败({date}): {ex.Message}");
+            }
+            return items;
+        }
     }
 }
-
