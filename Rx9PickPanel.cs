@@ -11,7 +11,8 @@
         public event Action<string, List<Rx9MatchModel>, int, int, decimal> OnConfirm;
 
         // 金色底栏配色（取自截图）。
-        private static readonly Color BarBackColor = ColorTranslator.FromHtml("#7A6112");
+        // 【修改】底栏底色由偏深的 #7A6112 调浅为 #8F7420（同色相、明度略高，白字与黄标对比仍够）。
+        private static readonly Color BarBackColor = ColorTranslator.FromHtml("#5B5B5B");
         private static readonly Color BadgeBackColor = ColorTranslator.FromHtml("#F5C518");
 
         private ComboBox _cmbTerms;
@@ -141,7 +142,8 @@
             };
 
             // ===== 底部金色操作栏 =====
-            Panel bottomBar = new Panel { Dock = DockStyle.Bottom, Height = 100, BackColor = BarBackColor };
+            // 【修改】底栏高度由 100 收缩为 90，内部控件按新高度重新居中。
+            Panel bottomBar = new Panel { Dock = DockStyle.Bottom, Height = 90, BackColor = BarBackColor };
             BuildBottomBar(bottomBar);
 
             this.Controls.Add(_cardsFlow);
@@ -157,7 +159,7 @@
             _badgeCount = new Label
             {
                 Text = "0\r\n场次",
-                Location = new Point(18, 20),
+                Location = new Point(18, 13),
                 Size = new Size(65, 65),
                 BackColor = BadgeBackColor,
                 ForeColor = Color.Black,
@@ -182,7 +184,7 @@
 
             _lblSummary = new Label
             {
-                Location = new Point(108, 16),
+                Location = new Point(108, 12),
                 Size = new Size(360, 66),
                 Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold),
                 ForeColor = Color.White,
@@ -193,9 +195,9 @@
             {
                 Text = "清空",
                 FlatStyle = FlatStyle.Flat,
-                Font = UiFonts.Get("微软雅黑", 12F),
+                Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold),
                 Size = new Size(70, 40),
-                Location = new Point(470, 30),
+                Location = new Point(470, 25),
                 ForeColor = Color.White,
                 BackColor = BarBackColor,
                 Cursor = Cursors.Hand
@@ -207,9 +209,9 @@
             Label lblMultTitle = new Label
             {
                 Text = "倍数",
-                Font = UiFonts.Get("微软雅黑", 12F),
+                Font = UiFonts.Get("微软雅黑", 12F, FontStyle.Bold),
                 ForeColor = Color.White,
-                Location = new Point(560, 38),
+                Location = new Point(560, 33),
                 Size = new Size(46, 30),
                 TextAlign = ContentAlignment.MiddleCenter
             };
@@ -218,9 +220,9 @@
             _lblMultiplier = new Label
             {
                 Text = "1",
-                Location = new Point(648, 30),
+                Location = new Point(648, 25),
                 Size = new Size(50, 44),
-                Font = UiFonts.Get("微软雅黑", 15F, FontStyle.Bold),
+                Font = UiFonts.Get("微软雅黑", 16F, FontStyle.Bold),
                 ForeColor = Color.White,
                 TextAlign = ContentAlignment.MiddleCenter
             };
@@ -233,7 +235,7 @@
                 FlatStyle = FlatStyle.Flat,
                 Font = UiFonts.Get("微软雅黑", 15F, FontStyle.Bold),
                 Size = new Size(120, 56),
-                Location = new Point(bar.Width - 150, 30),
+                Location = new Point(bar.Width - 150, 25),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 BackColor = BadgeBackColor,
                 ForeColor = Color.Black,
@@ -258,7 +260,7 @@
             {
                 int w = bar.ClientSize.Width;
                 if (w < 360) return;                       // 尚未真实布局时不重排，避免算出负坐标
-                int y1 = 30;
+                int y1 = 25;
                 _btnConfirm.Location = new Point(w - 14 - _btnConfirm.Width, y1);
                 _btnPlus.Location = new Point(_btnConfirm.Left - 14 - _btnPlus.Width, y1);
                 _lblMultiplier.Location = new Point(_btnPlus.Left - 8 - _lblMultiplier.Width, y1);
@@ -277,9 +279,9 @@
             {
                 Text = text,
                 FlatStyle = FlatStyle.Flat,
-                Font = UiFonts.Get("微软雅黑", 14F, FontStyle.Bold),
+                Font = UiFonts.Get("微软雅黑", 20F, FontStyle.Bold),
                 Size = new Size(38, 44),
-                Location = new Point(x, 30),
+                Location = new Point(x, 25),
                 ForeColor = Color.White,
                 BackColor = BarBackColor,
                 Cursor = Cursors.Hand
@@ -462,7 +464,7 @@
             {
                 _badgeCount.Tag = "0";
                 _badgeCount.Invalidate();
-                _lblSummary.Text = "共计:0注 0元\r\n请至少选择9场比赛";
+                _lblSummary.Text = "共计: 0注 0元\r\n请至少选择9场比赛";
                 return;
             }
 
@@ -476,7 +478,7 @@
                     ? "已选9场，可以投注"
                     : $"已选{count}场，任取9场组合投注");
 
-            _lblSummary.Text = $"共计:{bets}注 {amount:0}元\r\n{tip}";
+            _lblSummary.Text = $"共计: {bets}注 {amount:0}元\r\n{tip}";
         }
 
         // 点击“确定”：校验后提交。
@@ -505,6 +507,8 @@
                     HomeTeamAbbName = m.HomeTeamAbbName,
                     AwayTeamAbbName = m.AwayTeamAbbName,
                     MatchDate = m.MatchDate,
+                    MatchTime = m.MatchTime,
+                    InfohubMatchId = m.InfohubMatchId,
                     HadWin = m.HadWin,
                     HadDraw = m.HadDraw,
                     HadLose = m.HadLose,

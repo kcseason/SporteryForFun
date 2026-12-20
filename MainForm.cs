@@ -2494,7 +2494,8 @@ namespace SporteryForFun
                         HomeTeamAbbName = string.IsNullOrEmpty(m.HomeTeamAbbName) ? m.HomeTeamName : m.HomeTeamAbbName,
                         AwayTeamAbbName = string.IsNullOrEmpty(m.AwayTeamAbbName) ? m.AwayTeamName : m.AwayTeamAbbName,
                         MatchDate = m.MatchDate,
-                        MatchTime = "",
+                        // 透传任选9场卡片已按竞彩接口补齐的开球时刻（如 22:00），供明细界面显示。
+                        MatchTime = m.MatchTime ?? "",
                         // 让球玩法不参与，固定为 “-”，HHAD 三项赔率留空。
                         GoalLine = "-",
                         HadWin = m.HadWin,

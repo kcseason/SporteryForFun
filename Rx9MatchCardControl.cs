@@ -29,6 +29,7 @@ namespace SporteryForFun
         private Label _lblTeams;          // [主] 主队 VS 客队
         private Label _lblLeagueDate;     // 联赛 / 日期（小字）
         private Label _lblResult;         // 赛果角标（只读且已出结果时）
+        private Label _lblMatchTime;      // “第N场”正下方的开球时刻（如 22:00）
         private readonly Dictionary<string, Panel> _optionPanels = new Dictionary<string, Panel>();
 
         // 明细“修改”模式下的比分录入框。
@@ -65,6 +66,19 @@ namespace SporteryForFun
                 TextAlign = ContentAlignment.MiddleCenter
             };
             this.Controls.Add(_lblIndex);
+
+            // “第N场”正下方的开球时刻（时:分，如 22:00）；与上方“第N场”合为一组，整体在左侧竖排区域内居中。
+            // 接口未取到时刻时该标签自动隐藏，不占视觉位置。
+            _lblMatchTime = new Label
+            {
+                Location = new Point(10, 61),
+                Size = new Size(70, 20),
+                Font = UiFonts.Get("微软雅黑", 9F, FontStyle.Bold),
+                ForeColor = Color.FromArgb(90, 90, 90),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Visible = false
+            };
+            this.Controls.Add(_lblMatchTime);
 
             // 主队 VS 客队
             _lblTeams = new Label
@@ -283,6 +297,14 @@ namespace SporteryForFun
             string away = string.IsNullOrEmpty(MatchData.AwayTeamName) ? MatchData.AwayTeamAbbName : MatchData.AwayTeamName;
             _lblTeams.Text = $"[主] {home}  VS  {away} [客]";
 
+            // 开球时刻（如 22:00）：优先用数据服务按比赛 Id 补齐的 MatchTime，
+            // 其次尝试从日期串里取时分（仅当原始串确实带时刻时才显示），取不到则隐藏。
+            string matchTime = string.IsNullOrEmpty(MatchData.MatchTime)
+                ? ExtractClock(MatchData.MatchDate)
+                : MatchData.MatchTime;
+            _lblMatchTime.Text = matchTime;
+            _lblMatchTime.Visible = !string.IsNullOrEmpty(matchTime);
+
             string date = MatchData.MatchDate ?? "";
             _lblLeagueDate.Text = string.IsNullOrEmpty(date) ? MatchData.LeagueAbbName : $"{MatchData.LeagueAbbName}　{date}";
 
@@ -325,6 +347,14 @@ namespace SporteryForFun
             {
                 _lblResult.Visible = false;
             }
+        }
+
+        // 从时间串里取“时:分”；只有日期（无冒号、无 T）时返回空串，避免被解析成 00:00 而误显示。
+        private static string ExtractClock(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            if (raw.IndexOf(':') < 0 && raw.IndexOf('T') < 0) return "";
+            return DateTime.TryParse(raw, out var dt) ? dt.ToString("HH:mm") : "";
         }
     }
 

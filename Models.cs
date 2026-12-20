@@ -210,6 +210,10 @@ namespace SporteryForFun
         public string AwayTeamAbbName { get; set; }
         // 比赛日期（接口 startTime，yyyy-MM-dd）。
         public string MatchDate { get; set; }
+        // 开球时刻（显示用，形如 "22:00"）；由竞彩接口按下方 InfohubMatchId 补齐，接口未给时为空串。
+        public string MatchTime { get; set; }
+        // 官方资讯比赛 Id（胜负彩接口 infohubMatchId），用于与竞彩接口对应取开球时刻；0 表示接口未提供。
+        public int InfohubMatchId { get; set; }
         // 参考固定奖金：胜 / 平 / 负（接口 h/d/a，胜负彩为浮动奖，该值仅作参考，可为空）。
         public string HadWin { get; set; }
         public string HadDraw { get; set; }

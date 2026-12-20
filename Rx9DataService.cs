@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 
 namespace SporteryForFun
@@ -57,7 +59,12 @@ namespace SporteryForFun
                 && sfc.TryGetProperty("lotteryDrawNum", out var dn) && dn.ValueKind == JsonValueKind.String)
             {
                 var term = ParseTerm(sfc);
-                if (term != null) result.Add(term);
+                if (term != null)
+                {
+                    // 胜负彩接口只给日期，开球时刻用竞彩接口按比赛 Id 补齐；取不到不影响选号。
+                    await FillMatchTimesAsync(term);
+                    result.Add(term);
+                }
             }
 
             // value.sfclist 给出可选期号；当请求当前期时 sfcMatch 只有一期，
@@ -147,6 +154,7 @@ namespace SporteryForFun
                 HomeTeamAbbName = GetString(m, "masterTeamName"),
                 AwayTeamAbbName = GetString(m, "guestTeamName"),
                 MatchDate = GetString(m, "startTime"),
+                InfohubMatchId = m.TryGetProperty("infohubMatchId", out var ih) && ih.ValueKind == JsonValueKind.Number ? ih.GetInt32() : 0,
                 HadWin = NormalizeOdds(GetString(m, "h")),
                 HadDraw = NormalizeOdds(GetString(m, "d")),
                 HadLose = NormalizeOdds(GetString(m, "a")),
@@ -180,6 +188,105 @@ namespace SporteryForFun
                 "0" => "a",
                 _ => ""
             };
+        }
+
+        // ===== 开球时刻补齐（数据源：竞彩“胜平负”接口） =====
+        // 胜负彩接口的 startTime 只有日期、没有时刻；竞彩接口 getMatchCalculatorV1 的 matchId
+        // 与胜负彩的 infohubMatchId 一一对应，其 matchTime 即开球时刻（形如 "22:00:00"）。
+        // 先按 Id 取，取不到再按“日期+队名”兜底。全程失败静默，不打扰选号。
+        private const string JcApiUrl = "https://webapi.sporttery.cn/gateway/jc/football/getMatchCalculatorV1.qry";
+
+        // 竞彩比赛 Id -> 开球时刻（"HH:mm"）。
+        private static readonly Dictionary<int, string> _jcTimeById = new Dictionary<int, string>();
+        // “日期|主队|客队”（归一化） -> 开球时刻（"HH:mm"），用于 Id 缺失时兜底。
+        private static readonly Dictionary<string, string> _jcTimeByName = new Dictionary<string, string>();
+        private static DateTime _jcTimeCacheTime = DateTime.MinValue;
+        // 缓存有效期：10 分钟内重复调用不再请求（开球时刻本身不会频繁变动）。
+        private static readonly TimeSpan JcTimeCacheTtl = TimeSpan.FromMinutes(10);
+
+        /// <summary>为某一期的 14 场比赛补齐开球时刻（写入 Rx9MatchModel.MatchTime）。</summary>
+        public static async Task FillMatchTimesAsync(Rx9Term term)
+        {
+            if (term?.Matches == null || term.Matches.Count == 0) return;
+            try
+            {
+                await EnsureJcTimeCacheAsync();
+                foreach (var m in term.Matches)
+                {
+                    string t = null;
+                    if (m.InfohubMatchId > 0) _jcTimeById.TryGetValue(m.InfohubMatchId, out t);
+                    if (string.IsNullOrEmpty(t))
+                    {
+                        _jcTimeByName.TryGetValue(BuildNameKey(m.MatchDate, m.HomeTeamName, m.AwayTeamName), out t);
+                        if (string.IsNullOrEmpty(t))
+                            _jcTimeByName.TryGetValue(BuildNameKey(m.MatchDate, m.HomeTeamAbbName, m.AwayTeamAbbName), out t);
+                    }
+                    m.MatchTime = NormalizeClock(t);
+                }
+            }
+            catch
+            {
+                // 取不到时刻时留空，卡片会自动隐藏该行。
+            }
+        }
+
+        // 保证竞彩时刻缓存可用（按 TTL 决定是否重新请求）。
+        private static async Task EnsureJcTimeCacheAsync()
+        {
+            if (_jcTimeById.Count > 0 && DateTime.Now - _jcTimeCacheTime < JcTimeCacheTtl) return;
+
+            _http.DefaultRequestHeaders.Clear();
+            _http.DefaultRequestHeaders.TryAddWithoutValidation(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36");
+            _http.DefaultRequestHeaders.TryAddWithoutValidation("Referer", "https://www.sporttery.cn/");
+
+            string url = $"{JcApiUrl}?poolCode=hhad,had&channel=c";
+            using var resp = await _http.GetAsync(url);
+            resp.EnsureSuccessStatusCode();
+            string json = await resp.Content.ReadAsStringAsync();
+
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Object) return;
+            if (!value.TryGetProperty("matchInfoList", out var groups) || groups.ValueKind != JsonValueKind.Array) return;
+
+            _jcTimeById.Clear();
+            _jcTimeByName.Clear();
+            foreach (var g in groups.EnumerateArray())
+            {
+                if (!g.TryGetProperty("subMatchList", out var subs) || subs.ValueKind != JsonValueKind.Array) continue;
+                foreach (var m in subs.EnumerateArray())
+                {
+                    string time = NormalizeClock(GetString(m, "matchTime"));
+                    if (string.IsNullOrEmpty(time)) continue;
+
+                    if (m.TryGetProperty("matchId", out var mid) && mid.ValueKind == JsonValueKind.Number)
+                        _jcTimeById[mid.GetInt32()] = time;
+
+                    _jcTimeByName[BuildNameKey(GetString(m, "matchDate"),
+                        GetString(m, "homeTeamAllName"), GetString(m, "awayTeamAllName"))] = time;
+                }
+            }
+            _jcTimeCacheTime = DateTime.Now;
+        }
+
+        // “日期+主队+客队”归一化键：去掉空白并统一小写，避免“曼  联 / 曼联”这类空格差异匹配失败。
+        private static string BuildNameKey(string date, string home, string away)
+        {
+            return $"{NormalizeKey(date)}|{NormalizeKey(home)}|{NormalizeKey(away)}";
+        }
+
+        private static string NormalizeKey(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            return new string(s.Where(c => !char.IsWhiteSpace(c)).Select(char.ToLowerInvariant).ToArray());
+        }
+
+        // "22:00:00" -> "22:00"；空值或非法值 -> ""。
+        private static string NormalizeClock(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return "";
+            return DateTime.TryParse(s, out var dt) ? dt.ToString("HH:mm") : "";
         }
     }
 }
