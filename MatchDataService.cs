@@ -244,7 +244,7 @@ namespace SporteryForFun
                             // 宽松匹配：去除空格，互相包含即视为同一支队（适应“曼城”与“曼彻斯特城”等情况）
                             string localHome = m.HomeTeamName?.Trim() ?? "";
                             string localAway = m.AwayTeamName?.Trim() ?? "";
-                            string localHomeAbb = m.AwayTeamAbbName?.Trim() ?? "";
+                            string localHomeAbb = m.HomeTeamAbbName?.Trim() ?? "";
                             string localAwayAbb = m.AwayTeamAbbName?.Trim() ?? "";
 
                             return ((IsTeamMatch(localHome, thirdHome, teamNameList) || IsTeamMatch(localHomeAbb, thirdHome, teamNameList)) &&
@@ -395,6 +395,21 @@ namespace SporteryForFun
             public string Away { get; set; } = "";
         }
 
+        // 导入查分用的赛程快照：必须在 JsonDocument 释放前提取成普通对象。
+        // 【修复】不能直接持有 JsonElement：它在 using 作用域结束后指向已释放的文档内存，
+        // 再次访问会抛出 ObjectDisposedException（Cannot access a disposed object. Object name: 'JsonDocument'）。
+        private sealed class QiubaoFixture
+        {
+            public string Home { get; set; } = "";
+            public string Visit { get; set; } = "";
+            // 主队比分：仅当接口返回且能解析为整数时才有值，否则为 null（表示不能用于回填）。
+            public int? HomeScore { get; set; }
+            // 客队比分：同上。
+            public int? AwayScore { get; set; }
+            // 比赛进程（如“45′”“完场”）。
+            public string Period { get; set; } = "";
+        }
+
         // 每日索引缓存：每天只拉一次整日列表，之后全程走单场接口（按日期缓存，避免重复整包请求）。
         private static readonly ConcurrentDictionary<string, List<QiubaoIndexItem>> _qiubaoIndexCache = new ConcurrentDictionary<string, List<QiubaoIndexItem>>();
 
@@ -473,6 +488,150 @@ namespace SporteryForFun
                 System.Diagnostics.Debug.WriteLine($"构建比分索引失败({date}): {ex.Message}");
             }
             return items;
+        }
+
+        // 导入截图专用：按“比赛日期 + 主客队名”为指定比赛在线查询最终比分并回填。
+        // 与 FetchScoresForCurrentRecordAsync 的区别：
+        //   1) 只处理传入的 matches，不依赖整条记录；
+        //   2) 查不到的比赛比分保持 null（由卡片显示 VS），不做任何兜底填充；
+        //   3) 修正了主队简称取错字段的问题（主/客简称各用各的字段）。
+        // 返回被成功回填比分的场次数。
+        /// <summary>
+        /// 按日期与主客队名，为导入截图解析出的比赛批量查询最终比分；查不到的保持空比分（显示 VS）。
+        /// </summary>
+        public static async Task<int> FillScoresByScheduleAsync(
+            IEnumerable<MatchModel> matches,
+            Dictionary<string, List<string>> teamNameList,
+            bool useCache = false)
+        {
+            if (matches == null) return 0;
+            var pending = matches
+                .Where(m => m != null && !string.IsNullOrEmpty(m.MatchDate))
+                .GroupBy(m => DateTime.TryParse(m.MatchDate, out var d) ? d.ToString("yyyy-MM-dd") : null)
+                .Where(g => !string.IsNullOrEmpty(g.Key))
+                .ToList();
+            if (pending.Count == 0) return 0;
+
+            if (!_scoreHttpClient.DefaultRequestHeaders.Contains("User-Agent"))
+            {
+                _scoreHttpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+            }
+
+            int filled = 0;
+            foreach (var grp in pending)
+            {
+                string date = grp.Key;
+                string json;
+                try
+                {
+                    if (useCache && _dailyJsonCache.TryGetValue(date, out var cachedJson))
+                    {
+                        json = cachedJson;
+                    }
+                    else
+                    {
+                        string url = $"https://bifen4pc.qiumibao.com/json/{date}/list.htm";
+                        json = await _scoreHttpClient.GetStringAsync(url);
+                        _dailyJsonCache[date] = json;
+                        if (_dailyJsonCache.Count > DailyJsonCacheCapacity)
+                        {
+                            foreach (var staleKey in _dailyJsonCache.Keys.Where(k => k != date).ToList())
+                                _dailyJsonCache.TryRemove(staleKey, out _);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"导入查分获取列表失败({date}): {ex.Message}");
+                    continue; // 该日期拉取失败：其下所有比赛维持空比分（VS），继续处理其它日期
+                }
+
+                List<QiubaoFixture> fixtures;
+                try
+                {
+                    // 【修复】在 JsonDocument 释放前把每条赛程提取为普通对象：
+                    // 原先保存 List<JsonElement>，using 块结束后 doc 已释放，后续访问抛出
+                    // ObjectDisposedException 并被空 catch 吞掉，导致所有比赛都填不上比分。
+                    fixtures = new List<QiubaoFixture>();
+                    using var doc = JsonDocument.Parse(json);
+                    if (!doc.RootElement.TryGetProperty("list", out var listElem) || listElem.ValueKind != JsonValueKind.Array)
+                        continue;
+
+                    foreach (var m in listElem.EnumerateArray())
+                    {
+                        if ((GetStrOrNumber(m, "type") ?? "") != "football") continue;
+
+                        int? hScore = null;
+                        int? vScore = null;
+                        string homeScoreStr = GetStrOrNumber(m, "home_score") ?? "";
+                        string visitScoreStr = GetStrOrNumber(m, "visit_score") ?? "";
+                        if (int.TryParse(homeScoreStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int ph)) hScore = ph;
+                        if (int.TryParse(visitScoreStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int pv)) vScore = pv;
+
+                        fixtures.Add(new QiubaoFixture
+                        {
+                            Home = GetStrOrNumber(m, "home_team") ?? "",
+                            Visit = GetStrOrNumber(m, "visit_team") ?? "",
+                            HomeScore = hScore,
+                            AwayScore = vScore,
+                            Period = GetStrOrNumber(m, "period_cn") ?? ""
+                        });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"导入查分解析列表失败({date}): {ex.Message}");
+                    continue;
+                }
+
+                foreach (var match in grp)
+                {
+                    string localHomeFull = match.HomeTeamName?.Trim() ?? "";
+                    string localAwayFull = match.AwayTeamName?.Trim() ?? "";
+                    string localHomeAbb = match.HomeTeamAbbName?.Trim() ?? "";
+                    string localAwayAbb = match.AwayTeamAbbName?.Trim() ?? "";
+
+                    foreach (var fx in fixtures)
+                    {
+                        try
+                        {
+                            // 非足球赛程已在上文提取阶段过滤；两边比分未全部解析成功的赛程（未开赛/进行中无比分）
+                            // 不能用于回填最终比分，此类比赛保持空比分、由卡片显示 VS。
+                            if (fx.HomeScore == null || fx.AwayScore == null) continue;
+
+                            string thirdHome = fx.Home;
+                            string thirdVisit = fx.Visit;
+                            int hScore = fx.HomeScore.Value;
+                            int vScore = fx.AwayScore.Value;
+                            string period = fx.Period;
+
+                            bool homeHit = IsTeamMatch(localHomeFull, thirdHome, teamNameList)
+                                        || IsTeamMatch(localHomeAbb, thirdHome, teamNameList);
+                            bool awayHit = IsTeamMatch(localAwayFull, thirdVisit, teamNameList)
+                                        || IsTeamMatch(localAwayAbb, thirdVisit, teamNameList);
+                            if (!homeHit || !awayHit) continue;
+
+                            match.HomeScore = hScore;
+                            match.AwayScore = vScore;
+
+                            var passMinutes = "";
+                            if (int.TryParse(period, NumberStyles.None, CultureInfo.InvariantCulture, out int minutes) && minutes >= 0)
+                                passMinutes = minutes.ToString(CultureInfo.InvariantCulture) + "\u2032";
+                            match.Period = string.IsNullOrEmpty(passMinutes) ? period : passMinutes;
+                            filled++;
+                            break; // 该场已命中，停止遍历赛程
+                        }
+                        catch (Exception ex)
+                        {
+                            // 单条赛程异常不影响其它赛程匹配；原为空 catch 会静默吞掉异常，
+                            // 曾使 JsonDocument 释放问题长期潜伏，这里输出到调试器便于及早发现同类问题。
+                            System.Diagnostics.Debug.WriteLine($"导入查分单条赛程匹配失败: {ex.Message}");
+                        }
+                    }
+                    // 未命中：HomeScore/AwayScore 保持 null，卡片显示 VS
+                }
+            }
+            return filled;
         }
     }
 }

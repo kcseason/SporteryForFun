@@ -76,6 +76,9 @@ namespace SporteryForFun
         // 使后台自动获取比分后只需替换变化的那一行并重算统计栏，而不必整表重建（避免闪烁）。
         // 缓存最近一次实际显示在列表中的记录集合，供“就地刷新”与统计复用，避免整表重建造成闪烁。
         private List<HistoryModel> _currentRecordList = new List<HistoryModel>();
+        // 【新增】已保存过票据的选号记录 Id 集合（打开“选号记录”时与列表同步刷新），
+        // 供列表行快速判断是否要显示“票据”徽章，避免逐行查询数据库；为 null 时按需懒加载一次。
+        private HashSet<long> _historyIdsWithTickets;
         // 记录状态筛选下拉框（全部状态/进行中/已中奖/未中奖）。
         private ComboBox cmbRecordFilter;
         // 记录筛选的时间范围（起始年月）。
@@ -1050,7 +1053,7 @@ namespace SporteryForFun
                 Cursor = Cursors.Hand
             };
             btnImport.FlatAppearance.BorderColor = Color.LightGray;
-            btnImport.Click += (s, e) => ImportHistoryFromImage();
+            btnImport.Click += async (s, e) => await ImportHistoryFromImage();
 
             // 初始化默认条件
             cmbRecordFilter.SelectedIndex = 0;
@@ -2738,6 +2741,9 @@ namespace SporteryForFun
             // 【新增】“选号记录”每次打开都从数据库重载球队别名缓存，供队名匹配使用。
             RefreshTeamAliasCache();
 
+            // 【新增】每次打开列表都重载“有票据的记录 Id 集合”，保证新保存/删除票据后“票据”徽章准确。
+            RefreshTicketHistoryIdCache();
+
             // 挂起布局，防止加载数据时闪烁
             recordsListFlow.SuspendLayout();
             recordsListFlow.Controls.Clear();
@@ -2906,6 +2912,37 @@ namespace SporteryForFun
                 }
             }
         }
+
+        // 【新增】判断某条选号记录是否已保存票据（决定列表行是否显示“票据”徽章）。
+        // 走缓存的“有票据记录 Id 集合”，集合尚未加载时懒加载一次，避免逐行查库。
+        private bool RecordHasTicket(HistoryModel record)
+        {
+            if (record == null) return false;
+            HashSet<long> ids = _historyIdsWithTickets ?? RefreshTicketHistoryIdCache();
+            return ids.Contains(record.Id);
+        }
+
+        // 【新增】查询“已保存票据”的去重记录 Id 集合并写入缓存；读取失败按“无票据”处理，不抛给调用方。
+        private HashSet<long> RefreshTicketHistoryIdCache()
+        {
+            var ids = new HashSet<long>();
+            try
+            {
+                using var db = new DatabaseHelper<TicketModel>(DbPath);
+                foreach (var id in db.Query(
+                    "SELECT DISTINCT \"HistoryId\" FROM \"TicketModel\";",
+                    reader => reader.IsDBNull(0) ? 0L : reader.GetInt64(0)))
+                {
+                    if (id > 0) ids.Add(id);
+                }
+            }
+            catch (System.Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"读取有票据的记录失败: {ex.Message}");
+            }
+            _historyIdsWithTickets = ids;
+            return ids;
+        }
         // 统计看板：仅统计 IsFinal==true 的记录，计算正式方案数、中奖方案数、中奖率与盈利率。
         private void UpdateStatistics(List<HistoryModel> records)
         {
@@ -2981,17 +3018,36 @@ namespace SporteryForFun
 
             Label lblCost = new Label { Text = $"花费 {record.CostMoney:F2} 元", Location = new Point(440, 10), AutoSize = true, Font = UiFonts.Get("微软雅黑", 11F), ForeColor = Color.Black };
 
+            // “正式”徽章：位置固定，不随是否有票据而左右移动（右侧 638 处始终为“票据”预留）。
             Label lblFinalBadge = null;
             if (record.IsFinal == true)
             {
                 lblFinalBadge = new Label
                 {
                     Text = "正式",
-                    Location = new Point(620, 25),
+                    Location = new Point(598, 25),
                     Size = new Size(32, 20),
                     TextAlign = ContentAlignment.MiddleCenter,
                     Font = UiFonts.Get("微软雅黑", 8.5F, FontStyle.Bold),
                     BackColor = Color.Firebrick,
+                    ForeColor = Color.White,
+                    Cursor = Cursors.Hand
+                };
+            }
+
+            // “票据”徽章：该记录已保存过票据图片时显示（绿色底、白字），位置固定在行右侧 638 处；
+            // 没有票据时不创建徽章，但 638 这个位置始终预留，保证“正式”徽章在所有行都严格对齐。
+            Label lblTicketBadge = null;
+            if (RecordHasTicket(record))
+            {
+                lblTicketBadge = new Label
+                {
+                    Text = "票据",
+                    Location = new Point(638, 25),
+                    Size = new Size(32, 20),
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    Font = UiFonts.Get("微软雅黑", 8.5F, FontStyle.Bold),
+                    BackColor = Color.SeaGreen,
                     ForeColor = Color.White,
                     Cursor = Cursors.Hand
                 };
@@ -3004,6 +3060,7 @@ namespace SporteryForFun
             row.Controls.Add(lblStatus);
             row.Controls.Add(lblCost);
             if (lblFinalBadge != null) row.Controls.Add(lblFinalBadge);
+            if (lblTicketBadge != null) row.Controls.Add(lblTicketBadge);
             row.Controls.Add(lblPass);
 
             // 如果已完赛出结果，处理下方的奖金和盈利显示（进行中即便有实时比分也不显示）
@@ -3058,6 +3115,7 @@ namespace SporteryForFun
             EventHandler onClick = (s, e) => SelectRecordRow(row, record);
             row.Click += onClick; lblTime.Click += onClick; lblStatus.Click += onClick; lblCost.Click += onClick; lblPass.Click += onClick;
             if (lblFinalBadge != null) lblFinalBadge.Click += onClick;
+            if (lblTicketBadge != null) lblTicketBadge.Click += onClick;
 
             return row;
         }
@@ -3158,114 +3216,227 @@ namespace SporteryForFun
             btn.Cursor = enabled ? Cursors.Hand : Cursors.Default;
         }
 
-        // 导入截图：OCR 识别文本→弹窗校对→解析为记录并保存。
+        // 导入截图：选图后立即 OCR 识别→按日期+队名在线查比分→把比分/VS 注入文本→弹窗校对→解析保存。
         /// <summary>
-        /// 导入截图并半自动解析
+        /// 导入截图并半自动解析。
+        /// 比分查询已提前到纠错窗口弹出之前：窗口里球队行中间直接显示查到的比分，
+        /// 查不到的比赛显示 VS；点击“解析并保存”时仍保留一次兜底查分。
         /// </summary>
-        private void ImportHistoryFromImage()
+        private async System.Threading.Tasks.Task ImportHistoryFromImage()
         {
+            string imagePath;
             using (OpenFileDialog ofd = new OpenFileDialog { Filter = "图片文件|*.jpg;*.jpeg;*.png;*.bmp" })
             {
                 if (ofd.ShowDialog() != DialogResult.OK) return;
+                imagePath = ofd.FileName;
+            }
 
-                // 这里为了演示，我们直接弹出文本框让用户粘贴/修改 OCR 结果。
-                // 在实际应用中，你可以在这里调用百度 OCR SDK，把 ofd.FileName 传进去，把结果展示在弹窗里。
+            string injectedText;
 
-                using (var form = new Form())
+            // 等待窗：覆盖 OCR（数秒）与在线查分（数秒）两个耗时阶段；无控制框，避免用户中途关闭。
+            using (var waiting = new Form())
+            {
+                waiting.Text = "正在处理";
+                waiting.Size = new Size(360, 150);
+                waiting.StartPosition = FormStartPosition.CenterScreen;
+                waiting.FormBorderStyle = FormBorderStyle.FixedDialog;
+                waiting.MaximizeBox = false;
+                waiting.MinimizeBox = false;
+                waiting.ControlBox = false;
+                waiting.TopMost = true;
+                waiting.BackColor = Color.White;
+                var lblWait = new Label
                 {
-                    form.Text = "OCR 识别结果纠错与解析";
-                    form.Size = new Size(750, 900);
-                    form.StartPosition = FormStartPosition.CenterParent;
-                    form.FormBorderStyle = FormBorderStyle.FixedDialog;
-                    form.MaximizeBox = false;
-                    form.MinimizeBox = false;
-                    form.BackColor = Color.White;
+                    Text = "正在识别图片并查询比分，请稍候…",
+                    Dock = DockStyle.Fill,
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    Font = UiFonts.Get("微软雅黑", 10F)
+                };
+                waiting.Controls.Add(lblWait);
+                waiting.Show(this);
 
-                    Label lblTip = new Label
+                try
+                {
+                    // 1) OCR 识别 + 清洗 + 初步解析，全部放在后台线程，避免阻塞 UI。
+                    //    元组同时带出 cleaned 文本与解析结果，保证只 OCR 一次。
+                    var (cleaned, parsed) = await System.Threading.Tasks.Task.Run(() =>
                     {
-                        Text = "请核对并修改下方识别出的文本（保持基本格式）。\n提示：在对应的赔率前面加上星号(*)可标记为“已选中”，例如：胜 1.71 平 *3.68 负 3.55",
-                        Dock = DockStyle.Top,
-                        Height = 45,
-                        TextAlign = ContentAlignment.MiddleLeft,
-                        Padding = new Padding(10, 0, 0, 0),
-                        ForeColor = Color.DimGray
-                    };
+                        string ocr = OcrHelper.RecognizeText(imagePath)
+                                            .Replace("\r\n", "\n")
+                                            .Replace("\n", Environment.NewLine);
+                        string c = OcrRecordParser.CleanRawOcrText(ocr);
+                        var h = OcrRecordParser.ParseOcrText(c);
+                        return (c, h);
+                    });
 
-                    TextBox txtOcr = new TextBox
+                    // 2) 未开赛截图（比分留空）时，按“比赛日期 + 主客队名”在线查询最终比分。
+                    //    查不到的场次比分保持 null，随后统一注入为 VS；异常不阻断流程。
+                    if (parsed != null && parsed.matchModels.Count > 0)
                     {
-                        Multiline = true,
-                        Dock = DockStyle.Fill,
-                        ScrollBars = ScrollBars.Both,
-                        Font = UiFonts.Get("微软雅黑", 12F),
-                        WordWrap = true,
-                        Text = OcrRecordParser.CleanRawOcrText(OcrHelper.RecognizeText(ofd.FileName).Replace("\r\n", "\n").Replace("\n", Environment.NewLine)) // 模拟从图片获取的文本
-                    };
+                        var needQuery = parsed.matchModels
+                            .Where(m => m.HomeScore == null || m.AwayScore == null)
+                            .ToList();
+                        if (needQuery.Count > 0)
+                        {
+                            try
+                            {
+                                await MatchDataService.FillScoresByScheduleAsync(needQuery, _teamAliasCache, useCache: true);
+                            }
+                            catch
+                            {
+                                // 查分失败：未命中的场次注入为 VS，不影响后续校对与保存
+                            }
+                        }
 
-                    Panel bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 60, BackColor = Color.FromArgb(245, 245, 245) };
-                    bottomPanel.Paint += (s, e) => { using var pen = new Pen(Color.LightGray); e.Graphics.DrawLine(pen, 0, 0, bottomPanel.Width, 0); };
-
-                    Button btnParse = new Button
+                        // 3) 把查到的比分（或 VS）注入清洗后的 OCR 文本，纠错窗弹出时即为最终形态。
+                        injectedText = OcrRecordParser.InjectScoresIntoOcrText(cleaned, parsed.matchModels);
+                    }
+                    else
                     {
-                        Text = "解析并保存",
-                        Dock = DockStyle.Right,
-                        Width = 120,
-                        BackColor = Color.Blue,
-                        ForeColor = Color.White,
-                        Font = UiFonts.Get("微软雅黑", 11F, FontStyle.Bold),
-                        FlatStyle = FlatStyle.Flat,
-                        Cursor = Cursors.Hand
-                    };
-                    btnParse.FlatAppearance.BorderSize = 0;
+                        injectedText = cleaned;
+                    }
+                }
+                catch (System.Exception ex)
+                {
+                    waiting.Close();
+                    MessageBox.Show($"识别或查询比分失败：{ex.Message}", "导入失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
 
-                    btnParse.Click += (s, e) =>
+                waiting.Close();
+            }
+
+            // 4) 弹出纠错窗口（此时球队行中间已是比分或 VS）。
+            using (var form = new Form())
+            {
+                form.Text = "OCR 识别结果纠错与解析";
+                form.Size = new Size(750, 900);
+                form.StartPosition = FormStartPosition.CenterParent;
+                form.FormBorderStyle = FormBorderStyle.FixedDialog;
+                form.MaximizeBox = false;
+                form.MinimizeBox = false;
+                form.BackColor = Color.White;
+
+                Label lblTip = new Label
+                {
+                    Text = "请核对并修改下方识别出的文本（保持基本格式）。\n提示：在对应的赔率前面加上星号(*)可标记为“已选中”，例如：胜 1.71 平 *3.68 负 3.55",
+                    Dock = DockStyle.Top,
+                    Height = 45,
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    Padding = new Padding(10, 0, 0, 0),
+                    ForeColor = Color.DimGray
+                };
+
+                TextBox txtOcr = new TextBox
+                {
+                    Multiline = true,
+                    Dock = DockStyle.Fill,
+                    ScrollBars = ScrollBars.Both,
+                    Font = UiFonts.Get("微软雅黑", 12F),
+                    WordWrap = true,
+                    Text = injectedText
+                };
+
+                Panel bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 60, BackColor = Color.FromArgb(245, 245, 245) };
+                bottomPanel.Paint += (s, e) => { using var pen = new Pen(Color.LightGray); e.Graphics.DrawLine(pen, 0, 0, bottomPanel.Width, 0); };
+
+                Button btnParse = new Button
+                {
+                    Text = "解析并保存",
+                    Dock = DockStyle.Right,
+                    Width = 120,
+                    BackColor = Color.Blue,
+                    ForeColor = Color.White,
+                    Font = UiFonts.Get("微软雅黑", 11F, FontStyle.Bold),
+                    FlatStyle = FlatStyle.Flat,
+                    Cursor = Cursors.Hand
+                };
+                btnParse.FlatAppearance.BorderSize = 0;
+
+                btnParse.Click += async (s, e) =>
+                {
+                    try
                     {
+                        var history = OcrRecordParser.ParseOcrText(txtOcr.Text);
+                        if (history == null || history.matchModels.Count == 0)
+                        {
+                            MessageBox.Show("未能解析出有效比赛数据，请检查格式。", "解析失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            return;
+                        }
+
+                        // 兜底查分：用户在窗口里改过文本、或首次查分未命中（VS 行）时再补查一次；
+                        // 已带比分的场次不在此列，查不到的仍保持 null，卡片显示 VS。
+                        var needQuery = history.matchModels.Where(m => m.HomeScore == null || m.AwayScore == null).ToList();
+                        btnParse.Enabled = false;
+                        btnParse.Text = "正在查询比分…";
                         try
                         {
-                            var history = OcrRecordParser.ParseOcrText(txtOcr.Text);
-                            if (history == null || history.matchModels.Count == 0)
+                            if (needQuery.Count > 0)
                             {
-                                MessageBox.Show("未能解析出有效比赛数据，请检查格式。", "解析失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                                return;
+                                await MatchDataService.FillScoresByScheduleAsync(needQuery, _teamAliasCache, useCache: true);
                             }
-
-                            // 保存到数据库
-                            long newId = ModelDbHelper<HistoryModel>.Add(history);
-                            history.Id = newId;
-                            form.DialogResult = DialogResult.OK;
-                            form.Close();
-
-                            // 刷新列表并显示（此处不立即取比分；随后显示明细时会按“进行中”条件启动周期更新）
-                            ShowRecordsList(false);
-                            _currentDetailRecord = history;
-                            ShowRecordDetail(history);
                         }
-                        catch (Exception ex)
+                        catch
                         {
-                            MessageBox.Show($"解析异常: {ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                            // 查分异常不影响保存：未命中的场次仍以 VS 显示
                         }
-                    };
+                        finally
+                        {
+                            btnParse.Enabled = true;
+                            btnParse.Text = "解析并保存";
+                        }
 
-                    Button btnCancel = new Button
+                        // 保存到数据库
+                        history.IsFinal = true;
+                        long newId = ModelDbHelper<HistoryModel>.Add(history);
+                        history.Id = newId;
+
+                        // 【新增】把导入的原始图片一并存为该记录的票据：写入 ticket 目录并按“yyyyMMdd_NN_XX元”命名，
+                        // 随后登记一条 TicketModel，使导入记录在“选号记录”里显示“票据”徽章，
+                        // 并像手动上传的票据一样可查看 / 编辑 / 删除。失败只记日志，不影响记录本身已保存。 
+                        try
+                        {
+                            SaveImportedImageAsTicket(history, imagePath);
+                        }
+                        catch (System.Exception tex)
+                        {
+                            System.Diagnostics.Debug.WriteLine($"导入图片存票据失败: {tex.Message}");
+                        }
+
+                        form.DialogResult = DialogResult.OK;
+                        form.Close();
+
+                        // 刷新列表并显示明细（已查到比分的场次显示比分，查不到的显示 VS）
+                        ShowRecordsList(false);
+                        _currentDetailRecord = history;
+                        ShowRecordDetail(history);
+                    }
+                    catch (System.Exception ex)
                     {
-                        Text = "取消",
-                        Dock = DockStyle.Right,
-                        Width = 100,
-                        FlatStyle = FlatStyle.Flat,
-                        Font = UiFonts.Get("微软雅黑", 11F),
-                        Cursor = Cursors.Hand
-                    };
-                    btnCancel.FlatAppearance.BorderColor = Color.LightGray;
-                    btnCancel.Click += (s, e) => { form.DialogResult = DialogResult.Cancel; form.Close(); };
+                        MessageBox.Show($"解析异常: {ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                };
 
-                    bottomPanel.Controls.Add(btnParse);
-                    bottomPanel.Controls.Add(btnCancel);
+                Button btnCancel = new Button
+                {
+                    Text = "取消",
+                    Dock = DockStyle.Right,
+                    Width = 100,
+                    FlatStyle = FlatStyle.Flat,
+                    Font = UiFonts.Get("微软雅黑", 11F),
+                    Cursor = Cursors.Hand
+                };
+                btnCancel.FlatAppearance.BorderColor = Color.LightGray;
+                btnCancel.Click += (s, e) => { form.DialogResult = DialogResult.Cancel; form.Close(); };
 
-                    form.Controls.Add(txtOcr);
-                    form.Controls.Add(bottomPanel);
-                    form.Controls.Add(lblTip);
+                bottomPanel.Controls.Add(btnParse);
+                bottomPanel.Controls.Add(btnCancel);
 
-                    form.ShowDialog(this);
-                }
+                form.Controls.Add(txtOcr);
+                form.Controls.Add(bottomPanel);
+                form.Controls.Add(lblTip);
+
+                form.ShowDialog(this);
             }
         }
         #endregion
@@ -4605,6 +4776,67 @@ namespace SporteryForFun
             return _currentDetailRecord.SavedTime.ToString("yyyyMMdd");
         }
 
+        // 【新增】把导入的原始图片作为一条票据保存：沿用与手动上传完全相同的命名（yyyyMMdd_NN_XX元）
+        // 与压缩落盘规则，写入程序同目录的 ticket 文件夹，并登记一条 TicketModel（外键指向该记录）。
+        // 记录 Id 已由调用方在入库后回填，故这里可直接落库；失败由调用方捕获，不阻断导入流程。
+        private void SaveImportedImageAsTicket(HistoryModel record, string imagePath)
+        {
+            if (record == null || record.Id <= 0) return;
+            if (string.IsNullOrWhiteSpace(imagePath) || !System.IO.File.Exists(imagePath)) return;
+
+            System.IO.Directory.CreateDirectory(TicketFolderFullPath);
+
+            // 图片先整块读入内存再解码：Image.FromStream 需要流在其生命周期内保持打开，
+            // 复制成独立位图后立即释放流与文件，避免长期占用用户那张原始图片。
+            using var isolated = LoadDetachedBitmap(imagePath);
+
+            string dateYmd = ResolveTicketDateForRecord(record);                        // yyyyMMdd
+            string dateIso = dateYmd.Insert(6, "-").Insert(4, "-");                     // yyyy-MM-dd
+            string costText = FormatTicketCostText(record.CostMoney);
+
+            var (baseName, _) = AllocateTicketFileName(dateYmd, costText, 1);
+            string fileName = SaveTicketImage(isolated, baseName);                      // 压缩后落盘，返回实际文件名
+            string rel = BuildTicketRelativePath(fileName);
+
+            using var db = new DatabaseHelper<TicketModel>(DbPath);
+            db.Add(new TicketModel
+            {
+                HistoryId = record.Id,
+                FilePath = rel,
+                TicketDate = dateIso,
+                SavedTime = System.DateTime.Now
+            });
+
+            // 同步“票据”徽章缓存（导入后列表会整体重建，这里先补上以保证即时正确）。
+            _historyIdsWithTickets?.Add(record.Id);
+        }
+
+        // 【新增】与 ResolveTicketDate 规则一致、但作用于指定记录：优先取该记录最早一场比赛日期，
+        // 无有效比赛日期时退回记录的保存时间；两者都输出 yyyyMMdd。
+        private static string ResolveTicketDateForRecord(HistoryModel record)
+        {
+            var dates = (record?.matchModels ?? new List<MatchModel>())
+                .Where(m => !string.IsNullOrWhiteSpace(m.MatchDate))
+                .Select(m => m.MatchDate)
+                .OrderBy(d => d)
+                .ToList();
+            if (dates.Count > 0 && System.DateTime.TryParseExact(dates[0], "yyyy-MM-dd",
+                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var md))
+            {
+                return md.ToString("yyyyMMdd");
+            }
+            return (record?.SavedTime ?? System.DateTime.Now).ToString("yyyyMMdd");
+        }
+
+        // 【新增】把磁盘图片读成一张脱离文件句柄的独立位图，供票据压缩落盘使用。
+        private static Bitmap LoadDetachedBitmap(string path)
+        {
+            byte[] bytes = System.IO.File.ReadAllBytes(path);
+            using var ms = new System.IO.MemoryStream(bytes);
+            using var source = Image.FromStream(ms, false, false);
+            return new Bitmap(source);
+        }
+
         // 为一天的票据文件名维护“下一个可用序号”，保证一次保存多张时不重名。
         // 基名统一为 yyyyMMdd_NN_XX元（NN 为从 01 起的两位序号，XX 为购买金额：
         // 20261219_01_128元、20261219_02_128元…），后缀由实际采用的编码决定（JPEG 为 .jpg，PNG 为 .png）。
@@ -4818,6 +5050,14 @@ namespace SporteryForFun
                 ExitTicketEditUi(resetCheckbox: false);
                 SetTicketCheckboxChecked(true);
                 ShowTicketView();
+
+                // 【新增】保存后同步“票据”徽章：更新缓存集合，并就地刷新左侧该行（不整表重建，避免闪烁）。
+                if (_historyIdsWithTickets != null)
+                {
+                    if (newRelPaths.Count > 0) _historyIdsWithTickets.Add(_currentDetailRecord.Id);
+                    else _historyIdsWithTickets.Remove(_currentDetailRecord.Id);
+                }
+                if (recordsListPanel != null && recordsListPanel.Visible) UpdateRecordRowInPlace(_currentDetailRecord);
             }
             catch (System.Exception ex)
             {
